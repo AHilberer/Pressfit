@@ -28,15 +28,18 @@ const GRAB_DISTANCE: f32 = 5.0;
 /// Categorical colours assigned to profiles in loading order, readable on light and dark
 /// backgrounds.
 pub const PALETTE: [Color32; 8] = [
-    Color32::from_rgb(0x4e, 0x79, 0xa7),
-    Color32::from_rgb(0xe1, 0x57, 0x59),
-    Color32::from_rgb(0x59, 0xa1, 0x4f),
-    Color32::from_rgb(0xf2, 0x8e, 0x2b),
-    Color32::from_rgb(0xb0, 0x7a, 0xa1),
-    Color32::from_rgb(0x76, 0xb7, 0xb2),
-    Color32::from_rgb(0xed, 0xc9, 0x48),
-    Color32::from_rgb(0x9c, 0x75, 0x5f),
+    Color32::from_rgb(0x3b, 0x82, 0xf6),
+    Color32::from_rgb(0xef, 0x44, 0x44),
+    Color32::from_rgb(0x22, 0xc5, 0x5e),
+    Color32::from_rgb(0xf9, 0x73, 0x16),
+    Color32::from_rgb(0xa8, 0x55, 0xf7),
+    Color32::from_rgb(0x06, 0xb6, 0xd4),
+    Color32::from_rgb(0xea, 0xb3, 0x08),
+    Color32::from_rgb(0xec, 0x48, 0x99),
 ];
+
+/// Opacity of the other profiles while a fitted profile is shown.
+const DIMMED: f32 = 0.25;
 
 /// Smallest intensity shown in log scale, relative to the largest one. Zero and negative
 /// intensities (common in background-subtracted Dioptas files) are drawn at this floor.
@@ -370,6 +373,10 @@ pub fn show_plot(
 
     let mut outcome = PlotOutcome::default();
     let mut lines = Vec::new();
+    // A profile with fitted curves stands out: drawn thicker, the others faded.
+    let focus = visible
+        .iter()
+        .any(|e| e.fit.is_some_and(|curves| !curves.is_empty()));
     let (mut data_min, mut data_max) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
     for (rank, entry) in visible.iter().enumerate() {
         match series_points(entry.profile, settings, rank, max_intensity) {
@@ -380,10 +387,15 @@ pub fn show_plot(
                         data_max[i] = data_max[i].max(p[i]);
                     }
                 }
-                let width = if entry.selected { 2.0 } else { 1.2 };
+                let fitted = entry.fit.is_some_and(|curves| !curves.is_empty());
+                let (color, width) = match (focus, fitted) {
+                    (true, true) => (entry.color, 2.2),
+                    (true, false) => (entry.color.gamma_multiply(DIMMED), 1.0),
+                    (false, _) => (entry.color, if entry.selected { 2.0 } else { 1.2 }),
+                };
                 lines.push(
                     Line::new(entry.profile.name(), PlotPoints::new(points))
-                        .color(entry.color)
+                        .color(color)
                         .width(width),
                 );
                 for curve in entry.fit.unwrap_or_default() {
