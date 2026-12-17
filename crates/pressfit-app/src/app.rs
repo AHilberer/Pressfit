@@ -1046,6 +1046,32 @@ impl PressfitApp {
     }
 
     fn fit_area(&mut self, ui: &mut egui::Ui) {
+        // Close button in the top-right corner of the panel, outside the layout (it takes no
+        // room from the settings row).
+        let corner = ui.max_rect().right_top();
+        let close =
+            egui::Rect::from_min_size(corner + egui::vec2(-20.0, -2.0), egui::vec2(20.0, 20.0));
+        let response = ui
+            .interact(
+                close,
+                ui.scope_id().with("close_fit_panel"),
+                egui::Sense::click(),
+            )
+            .on_hover_text("Close the fit panel (View ▸ Fit panel or Fit peaks reopens it)");
+        let visuals = ui.style().interact(&response);
+        if response.hovered() {
+            ui.painter().rect_filled(close, 3.0, visuals.bg_fill);
+        }
+        ui.painter().text(
+            close.center(),
+            egui::Align2::CENTER_CENTER,
+            "×",
+            egui::FontId::proportional(16.0),
+            visuals.fg_stroke.color,
+        );
+        if response.clicked() {
+            self.show_fit_panel = false;
+        }
         let blocker = self.fit_blocker();
         let axis = self
             .selected_profile()
@@ -1736,10 +1762,11 @@ impl PressfitApp {
                 color: e.color,
                 visible: e.visible,
                 selected: self.selected == Some(i),
+                // Fitted curves only with the fit panel open: closing it returns to the plain view.
                 fit: self
                     .fit_session
                     .as_ref()
-                    .filter(|s| s.profile == i)
+                    .filter(|s| self.show_fit_panel && s.profile == i)
                     .map(|s| s.curves.as_slice()),
             })
             .collect();
