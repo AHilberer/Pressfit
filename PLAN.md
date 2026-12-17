@@ -111,7 +111,7 @@ Légende : **Livrable** = ce qui doit exister à la fin ; **Validation** = comme
   reprend des données ou algorithmes), CI GitHub Actions dans le dépôt privé (fmt + clippy + tests
   sur Linux et Windows).
   *Validation* : `cargo test --workspace` vert en CI.
-- [ ] **T0.2 Corpus de test.** Rassembler des profils synchrotron réels (`.xy` de pyFAI et de
+- [x] **T0.2 Corpus de test.** Rassembler des profils synchrotron réels (`.xy` de pyFAI et de
   Dioptas, en 2θ et en d), des CIF
   (Au, Pt, NaCl, MgO, Re…), et relever dans PDIndexer les valeurs de référence (positions de raies,
   maille affinée, pression) pour 3 ou 4 cas types.
@@ -242,3 +242,4 @@ Le Bail / Rietveld peut-être plus tard.
 |---|---|---|
 | 2026-12-17 | Plan initial, puis recentrage | Périmètre réduit à : X synchrotron intégré (2θ ou d), pas de prétraitement, pas de fond soustrait, EOS isothermes. Fits pic par pic comme PDIndexer, jamais de décalage de zéro 2θ. Le Bail/Rietveld : peut-être plus tard. QCM répondu (voir §4). Prochaine tâche : T0.1 |
 | 2026-12-17 | T0.1 | Workspace à 4 crates, lints, rustfmt, LICENSE MIT, CI GitHub Actions (Linux + Windows). Rust 1.100.1 installé via rustup. fmt, clippy et tests verts en local et en CI (Linux + Windows, ~45 s par passage). Le jeton `gh` a reçu l'autorisation `workflow`. Prochaine tâche : T0.2 (corpus de test : fichiers `.xy` réels et valeurs de référence PDIndexer) |
+| 2026-12-17 | T0.2 | Corpus Au comprimé (λ = 0.3738 Å) : `.xy` Dioptas et pyFAI (2θ, d), `Au.cif`, fit PDIndexer sur `gold_dioptas.xy` (a = 3.976715 ± 0.000644 Å, P = 16.033 GPa, Fratanduono21). Algorithme d'affinement PDIndexer reproduit exactement (moindres carrés sur 1/d², poids 1/sin²2θ, erreur × χ² réduit). `gold_pyFAI_d.xy` inexploitable pour un fit (pas de 2.7 Å en d). Détails : `tests/data/REFERENCE.md`. Prochaine tâche : T0.3 (CLAUDE.md) |

@@ -1,0 +1,86 @@
+# Corpus de test — description et valeurs de référence
+
+Fichiers fournis le 2026-12-17 (copiés depuis `~/Documents/example_diff/`). Même échantillon d'or
+comprimé, mesuré au synchrotron sur un Eiger2 CdTe 9M, λ = 0.3738 Å.
+
+## Profils (`xy/`)
+
+| Fichier | Origine | Axe | Points | Plage | Particularités de format |
+|---|---|---|---|---|---|
+| `gold_dioptas.xy` | Dioptas (version Rust, « native backend ») | 2θ (°) | 3913 | 5.433 → 29.384° (pas 0.00612°) | En-tête `# wavelength_m: 3.738e-11` puis `# 2th_deg<TAB>I` ; séparateur **tabulation** ; flottants au format Rust `5.43e0`, `2.93e1` ; **intensités négatives** (fond déjà soustrait par Dioptas) |
+| `gold_pyFAI.xy` | pyFAI | 2θ (°) | 2000 | 0.0079 → 31.688° (pas 0.01585°) | En-tête = géométrie PONI en JSON commenté (`"wavelength": 3.738e-11` en m), facteur de polarisation 0.99 ; ligne d'unité `#2th_deg        I` ; séparateur espaces, colonnes alignées |
+| `gold_pyFAI_d.xy` | pyFAI | d (Å) | 2000 | 1.348 → 5388.8 Å (pas **2.695 Å**) | Même en-tête, ligne d'unité `#d_A            I` |
+
+Fins de ligne LF dans les trois fichiers ; aucune colonne d'erreur.
+
+### ⚠️ `gold_pyFAI_d.xy` n'est pas exploitable pour un fit
+pyFAI a réparti 2000 points **uniformément en d** entre 0 et ~5400 Å (la limite des très petits
+angles) : un point tous les 2.7 Å. Tous les pics de l'or (d de 0.68 à 2.30 Å) tombent dans le
+**premier point**. Le fichier reste utile pour tester la lecture de l'en-tête `d_A`, et Pressfit
+devra **avertir** quand le pas en d est trop grossier par rapport aux pics attendus. Pour un vrai
+test en d, il faut réintégrer avec une plage limitée (`radial_range`, par ex. 0.6 → 3 Å).
+
+### Conséquences pour le lecteur `.xy` (T1.3)
+- Deux sources de λ : `# wavelength_m: …` (Dioptas) et `"wavelength": …` dans le JSON PONI (pyFAI),
+  toutes deux **en mètres**.
+- Unité d'axe lue sur la dernière ligne de commentaire : `2th_deg`, `d_A` (prévoir aussi `q_nm^-1`,
+  `q_A^-1`, `2th_rad` que pyFAI peut écrire).
+- Séparateurs tabulation ou espaces multiples ; notation scientifique avec ou sans signe d'exposant.
+- Intensités négatives possibles : σ = √I ne marche pas tel quel (voir T1.1, choix de la pondération).
+
+## Structure (`cif/Au.cif`)
+CIF minimal : a = 4.0782 Å (pression nulle), `F m -3 m` (n° 225), un atome Au en (0, 0, 0), pas de
+liste d'opérations de symétrie ni de facteur de Debye-Waller : le groupe doit être reconstruit à
+partir de son symbole. Bon cas test pour T3.0 / T3.4.
+
+## Résultats PDIndexer (`pdindexer/`)
+
+Fichiers : `res_pdindexer_gold.csv` (export « Save as CSV », version du 2026-12-17 15:00) et
+`pdindexer_gold_fit.png` (capture de la fenêtre de fit).
+
+### Réglages
+| Réglage | Valeur |
+|---|---|
+| Profil | **`gold_dioptas.xy`** |
+| λ | 0.3738 Å |
+| Fonction | pseudo-Voigt symétrique (« Sym PV ») |
+| Search Range | 0.1000 (°, 2θ) |
+| Initial FWHM | non utilisé (case décochée, 0.1000) |
+| Pattern decomposition | désactivée |
+| Raies affinées | 9 : 111, 200, 220, 311, 222, 400, 331, 420, 422 (**511+333 décochée**) |
+
+### Valeurs de référence
+| Grandeur | PDIndexer |
+|---|---|
+| a | **3.976715 ± 0.000644 Å** |
+| V | **62.888799 ± 0.030573 Å³** |
+| P (Au, Fratanduono21, 300 K) | **16.033 GPa** |
+
+Positions, erreurs, FWHM et intensités par raie : voir le CSV (« Observed X », 1σ). La colonne
+« Calculated X » correspond à a = 3.976715 Å (maille appliquée au cristal après l'affinement).
+
+### Algorithme d'affinement de PDIndexer (reproduit exactement)
+Moindres carrés **pondérés sur Q = 1/d²** (cubique : Q = (h² + k² + l²) / a²), avec
+- poids **w = 1 / sin²(2θ_obs)** (colonne « Weight » de la fenêtre ; vérifié à 10⁻⁵ près sur les
+  9 raies) : cela revient à supposer la **même incertitude en 2θ pour toutes les raies**, propagée
+  en Q. Les erreurs ajustées sur chaque position (« X Err ») ne sont **pas** utilisées ;
+- erreur sur les paramètres = covariance × χ²_réduit (résidus pondérés / (n − p)), d'où
+  σ(a) = 0.000644 Å, dominée par la dispersion entre raies ;
+- σ(V) = 3a²·σ(a) en cubique.
+
+Recalcul indépendant (Python) : a = 3.976715 ± 0.000644 Å, V = 62.888798 ± 0.030573 Å³. Pressfit
+doit retrouver ces valeurs à partir des positions du CSV (test de T4.4), et des positions proches
+à partir de ses propres fits sur `gold_dioptas.xy` (test de T4.3).
+
+Pistes d'amélioration à proposer dans Pressfit (sans changer le comportement par défaut) :
+pondération par 1/σ² des positions ajustées. Variantes testées sur ces données :
+a = 3.976252 ± 0.000528 Å (1/σ² sur Q). La raie 200 tire la maille vers le haut (a = 3.9817 Å
+seule), probablement par contrainte non hydrostatique.
+
+### Encore à préciser (pour T5.2)
+- Paramètres exacts de Fratanduono21 pour Au dans PDIndexer (forme de l'EOS, V0 ou a0 utilisé) :
+  à relever dans le manuel ou le code source de PDIndexer.
+
+## Reste à faire (optionnel)
+- [ ] `gold_pyFAI_d.xy` réintégré sur une plage en d limitée.
+- [ ] Fit PDIndexer de `gold_pyFAI.xy` (même échantillon, autre intégration) pour comparer.
