@@ -1,0 +1,243 @@
+# Pressfit — Plan de développement
+
+Remplaçant moderne, multiplateforme et écrit en Rust de [PDIndexer](https://github.com/seto77/PDIndexer)
+(C# / WinForms, Windows uniquement, licence MIT), centré sur un usage : **ajuster les pics de
+diagrammes de diffraction X synchrotron déjà intégrés, affiner la maille et en déduire la pression.**
+
+> **Comment reprendre une session** : ouvrir ce fichier, repérer la première tâche non cochée de la
+> phase en cours, la traiter, cocher la case, puis noter dans le *Journal* (en bas) ce qui a été fait
+> et ce qui reste en suspens. Une tâche = une session de travail raisonnable (quelques heures), avec un
+> livrable testable.
+
+---
+
+## 1. Périmètre
+
+### Dans le périmètre
+- **Données** : diffraction X synchrotron monochromatique, déjà intégrée en intensité en fonction
+  de 2θ ou de d, au format `.xy` (pyFAI, Dioptas). La longueur d'onde λ est un paramètre du profil.
+- **Affichage** : un ou plusieurs profils superposés, axe 2θ, d ou q, échelle linéaire ou log.
+- **Cristaux** : maille, groupe d'espace, positions et intensités relatives des raies ; import CIF ;
+  base intégrée centrée sur les étalons de pression et les milieux transmetteurs.
+- **Ajustement** : pics pseudo-Voigt et Pearson VII (symétriques et asymétriques), décomposition de
+  pics superposés, affinement de maille avec erreurs.
+- **Pression** : équations d'état **isothermes** (BM3, BM4, Vinet, AP2, Keane) et étalons
+  (Au, Pt, NaCl B1/B2, MgO, Ar, Re, Mo…) avec plusieurs références par étalon.
+- **Séries** : analyse séquentielle d'une série de profils.
+- **Interface** : egui/eframe, en anglais.
+
+Le fond n'est pas soustrait du profil. L'ajustement de chaque pic inclut un **fond local**
+(constant ou linéaire) dans sa fenêtre, comme dans PDIndexer : c'est une partie du modèle ajusté,
+pas un traitement du profil.
+
+### Hors périmètre pour l'instant (à garder en tête dans l'architecture)
+- Neutrons, TOF, électrons, diffraction en dispersion d'énergie (EDX).
+- Sources de laboratoire (raies Kα1/Kα2, retrait de Kα2, format Rigaku `.ras`).
+- Prétraitement des profils : soustraction de fond, lissage, filtres, masques, normalisation,
+  opérations entre profils, offset 2θ.
+- Équations d'état thermiques (Mie-Grüneisen-Debye, tables P-V-T).
+- Formats autres que `.xy` (`.chi`, texte générique, `.gsa`, `.pdi/.pdi2`).
+- Automatisation (macros, CLI, module Python).
+- Traduction de l'interface : elle est en anglais seulement.
+- Affinement du décalage de zéro en 2θ : **exclu volontairement**, pas seulement reporté.
+- Ajustement du profil complet (Le Bail, Rietveld) : peut-être plus tard. Les fits restent pic par
+  pic, comme dans PDIndexer.
+
+### Améliorations visées par rapport à PDIndexer
+- Linux et Windows (macOS possible plus tard), HiDPI, thème clair/sombre, interface épurée.
+- Fichier projet qui conserve profils, cristaux, fits et réglages (reproductibilité).
+- Annuler / rétablir.
+- Base d'étalons EOS **éditable par l'utilisateur** (fichier TOML, avec DOI pour chaque référence).
+- Propagation d'incertitude σ(a) → σ(V) → σ(P).
+- Analyse séquentielle parallélisée et suivi en temps réel d'un dossier pendant une expérience.
+- Export de figures vectorielles (SVG/PDF) de qualité publication.
+
+---
+
+## 2. Architecture proposée
+
+Workspace Cargo avec un **cœur scientifique sans dépendance graphique**, testable seul :
+
+```
+pressfit/
+├── Cargo.toml                 # workspace
+├── crates/
+│   ├── pressfit-core/         # profils, conversions d'axes, ajustement de pics, EOS
+│   ├── pressfit-cryst/        # maille, groupes d'espace, facteurs de structure, CIF
+│   ├── pressfit-io/           # lecteurs et écrivains de fichiers
+│   └── pressfit-app/          # interface graphique egui (binaire `pressfit`)
+├── data/                      # base cristaux, étalons EOS, facteurs de diffusion (TOML/JSON)
+└── tests/data/                # fichiers d'exemple et valeurs de référence (golden tests)
+```
+
+Principes :
+- **Le cœur ne connaît pas l'interface.** L'interface tient un `AppState` et appelle le cœur ; les
+  calculs longs (séquentiel, fits multiples) tournent sur un thread de travail et renvoient leurs
+  résultats par canal, sans figer l'interface.
+- **Extensible sans tout casser** : l'axe et la source sont des `enum` (aujourd'hui `TwoTheta`, `D`,
+  `Q` et `Synchrotron { λ }`), pour pouvoir ajouter TOF ou EDX plus tard sans refonte.
+- **Données en fichiers déclaratifs** (`data/*.toml`) intégrées au binaire avec `include_str!`,
+  surchargeables par l'utilisateur.
+- **Validation numérique** : chaque fonction scientifique a des tests comparés à des valeurs publiées
+  ou produites par PDIndexer sur les mêmes fichiers.
+
+Briques envisagées :
+
+| Besoin | Crate(s) |
+|---|---|
+| Interface | `eframe` / `egui` (décidé) |
+| Graphiques interactifs | `egui_plot` (zoom, pan, glisser les raies) |
+| Export de figures | `plotters` (SVG / PNG), éventuellement PDF |
+| Dialogues de fichiers | `rfd` |
+| Algèbre linéaire | `nalgebra` |
+| Moindres carrés non linéaires | `levenberg-marquardt` (sur nalgebra) ou implémentation maison |
+| Parallélisme | `rayon` |
+| Sérialisation | `serde`, `serde_json`, `toml` |
+| Cristallographie (groupes d'espace, CIF) | à choisir en T3.0 : `moyo`, `phasesmith-crystallography`, ou code maison |
+| Parsing (en-têtes `.xy`) | écriture à la main |
+| Surveillance de dossier | `notify` |
+| Erreurs / journaux | `thiserror`, `anyhow`, `tracing` |
+| Tests | `approx`, `insta` (snapshots), `proptest` |
+
+---
+
+## 3. Feuille de route
+
+Légende : **Livrable** = ce qui doit exister à la fin ; **Validation** = comment on sait que c'est fini.
+
+### Phase 0 — Fondations
+- [ ] **T0.1 Workspace et outillage.** Convertir le squelette en workspace (`crates/*`), édition
+  2024, `rustfmt.toml`, lints clippy, fichier `LICENSE` (MIT, avec mention de PDIndexer si on en
+  reprend des données ou algorithmes), CI GitHub Actions dans le dépôt privé (fmt + clippy + tests
+  sur Linux et Windows).
+  *Validation* : `cargo test --workspace` vert en CI.
+- [ ] **T0.2 Corpus de test.** Rassembler des profils synchrotron réels (`.xy` de pyFAI et de
+  Dioptas, en 2θ et en d), des CIF
+  (Au, Pt, NaCl, MgO, Re…), et relever dans PDIndexer les valeurs de référence (positions de raies,
+  maille affinée, pression) pour 3 ou 4 cas types.
+  *Livrable* : `tests/data/` + `tests/data/REFERENCE.md`.
+- [ ] **T0.3 CLAUDE.md.** Conventions du projet (unités internes, nommage, règles de test, interface
+  en anglais, jamais de décalage de zéro 2θ) pour les sessions suivantes.
+
+### Phase 1 — Modèle de données et entrées/sorties
+- [ ] **T1.1 Modèle `Profile`.** x, y, σ (√I par défaut) ; axe d'origine (2θ ou d) ; λ ; nom,
+  chemin, métadonnées.
+- [ ] **T1.2 Conversions d'axes.** 2θ ↔ d ↔ q à λ donnée.
+  *Validation* : tests aller-retour et `proptest`.
+- [ ] **T1.3 Lecteur `.xy`.** En-têtes pyFAI et Dioptas (λ, unité d'axe 2θ/d/q), tolérant aux
+  variantes (commentaires `#`, séparateurs espaces ou tabulations, colonne d'erreur optionnelle).
+  Écrivain CSV pour les résultats.
+  *Validation* : lecture de tous les fichiers du corpus, snapshots `insta`.
+
+### Phase 2 — Interface minimale (MVP visible tôt)
+- [ ] **T2.1 Squelette de l'application.** Fenêtre eframe, textes en anglais : barre d'outils, panneau gauche (liste de
+  profils), zone centrale (graphique), panneau droit (inspecteur), barre d'état. Thèmes clair et sombre.
+- [ ] **T2.2 Graphique.** Affichage multi-profils avec décalage vertical, couleurs automatiques,
+  zoom/pan, échelle log, changement d'axe 2θ / d / q en direct, curseur avec lecture des trois valeurs.
+- [ ] **T2.3 Chargement.** Ouvrir (rfd), glisser-déposer, petit dialogue de saisie de λ et de l'unité
+  d'axe quand le fichier ne les contient pas, réutilisation des réglages sur plusieurs fichiers.
+- [ ] **T2.4 Préférences.** Persistance (fichiers récents, dernière λ, thème) avec `eframe::Storage`.
+
+### Phase 3 — Cristallographie
+- [ ] **T3.0 Choix de la bibliothèque (décision en suspens).** Évaluer `moyo` et
+  `phasesmith-crystallography` (utilisée par Dioptas) : licence, maintenance, couverture (230 groupes
+  et réglages, génération des réflexions, extinctions, multiplicités, lecture CIF, facteurs de
+  diffusion). Prototype sur Au, NaCl, Re (hexagonal) et une phase monoclinique. Si aucune ne convient,
+  table complète maison.
+  *Livrable* : note de décision dans ce fichier.
+- [ ] **T3.1 Maille.** Paramètres, tenseur métrique, réseau réciproque, d(hkl), volume, pour les 7
+  systèmes cristallins.
+- [ ] **T3.2 Groupes d'espace.** Selon T3.0 : intégration de la bibliothèque retenue ou table
+  maison ; génération des réflexions, extinctions et multiplicités.
+- [ ] **T3.3 Intensités X.** Facteurs de diffusion atomique (Waasmaier-Kirfel), facteur de structure,
+  facteur de Lorentz, polarisation (optionnelle : souvent déjà corrigée à l'intégration), Debye-Waller
+  isotrope → intensités relatives.
+  *Validation* : comparaison avec PDIndexer ou VESTA sur 3 structures.
+- [ ] **T3.4 CIF et base.** Analyseur CIF (sous-ensemble utile : maille, groupe, atomes, occupations,
+  Biso/Uiso), export CIF. Base intégrée en TOML : étalons de pression, milieux transmetteurs (Ne, Ar,
+  He, NaCl, KCl…), étalons de calibration (CeO₂, LaB6, Si).
+- [ ] **T3.5 Interface cristaux.** Liste avec cases à cocher et couleurs, éditeur, recherche,
+  barres de raies superposées au profil, **glisser les raies** à la souris (dilatation isotrope ou
+  paramètre par paramètre).
+
+### Phase 4 — Ajustement de pics et affinement de maille (cœur de l'application)
+- [ ] **T4.1 Fonctions de profil.** pseudo-Voigt et Pearson VII, symétriques et asymétriques (split),
+  dérivées analytiques ; fond local constant ou linéaire.
+- [ ] **T4.2 Solveur.** Levenberg-Marquardt avec bornes (0 ≤ η ≤ 1, FWHM > 0), pondération par σ,
+  matrice de covariance.
+- [ ] **T4.3 Ajustement de pics.** Pic isolé dans une fenêtre de recherche autour de la raie
+  calculée ; décomposition de pics superposés (au sein d'une phase et entre phases).
+  *Validation* : pics synthétiques avec bruit de Poisson (paramètres retrouvés dans les barres
+  d'erreur) et comparaison avec PDIndexer sur le corpus.
+- [ ] **T4.4 Affinement de maille.** Moindres carrés sur les d observés avec contraintes du système
+  cristallin, erreurs sur a, b, c, α, β, γ, V ; cas sous-déterminés gérés proprement.
+  **Pas de décalage de zéro en 2θ** : sur des données haute pression, ce paramètre est corrélé à la
+  maille et fausserait la pression. La 2θ vient de la calibration de l'intégration et n'est jamais
+  affinée par Pressfit.
+- [ ] **T4.5 Interface.** Tableau des raies (hkl, calc, obs, FWHM, intensité, poids, résidu),
+  lancement du fit, courbe ajustée et résidu superposés, « appliquer la maille au cristal »,
+  export CSV et presse-papiers.
+
+### Phase 5 — Équations d'état isothermes et pression
+- [ ] **T5.1 Modèles.** BM3, BM4, Vinet, AP2, Keane ; P(V) et inversion V(P) numérique.
+- [ ] **T5.2 Base d'étalons.** `data/eos.toml` : Au, Pt, NaCl B1/B2, MgO, Ar, Re, Mo, Pb, hBN, Ne…
+  (paramètres de l'isotherme à 300 K), plusieurs références par étalon, avec DOI.
+  *Validation* : tests contre les tableaux publiés de chaque référence.
+- [ ] **T5.3 Incertitudes.** Propagation σ(V) → σ(P).
+- [ ] **T5.4 Interface EOS.** Panneau lié au cristal sélectionné : P mise à jour en direct quand on
+  glisse ou ajuste les raies, comparaison côte à côte des références.
+
+### Phase 6 — Analyse séquentielle
+- [ ] **T6.1 Moteur de lots.** Applique les fits à une série de profils (le résultat n initialise
+  n+1), parallélisé quand c'est possible, annulable, avec progression.
+- [ ] **T6.2 Interface.** Vue série (carte 2D intensité vs indice, courbes P, a, FWHM vs indice),
+  export CSV.
+- [ ] **T6.3 Suivi en temps réel.** Surveillance d'un dossier (`notify`), chargement et analyse
+  automatiques des nouveaux fichiers.
+
+### Phase 7 — Projet, export et finitions
+- [ ] **T7.1 Fichier projet** `.pfit` (JSON compressé) : profils, cristaux, fits, réglages EOS.
+- [ ] **T7.2 Export de figures** SVG/PNG (PDF si possible), copie dans le presse-papiers.
+- [ ] **T7.3 Annuler/rétablir**, raccourcis clavier, palette de commandes.
+- [ ] **T7.4 Aide intégrée** (infobulles, page d'aide) en anglais.
+
+### Phase 8 — Fonctions avancées
+- [ ] **T8.2** Phase Finder (recherche des phases de la base compatibles avec les pics observés).
+- [ ] **T8.3** Indexation de mailles inconnues (type CellFinder/DICVOL) : complexe, à évaluer.
+- [ ] **T8.4** (peut-être) Ajustement Le Bail du profil complet, voire Rietveld : à décider une
+  fois les fits simples en service.
+
+### Phase 9 — Distribution
+- [ ] **T9.1** Paquets : AppImage (Linux) et MSI ou installateur NSIS (Windows) via `cargo-dist`
+  ou `cargo-packager`.
+- [ ] **T9.2** Documentation utilisateur (mdBook) et guide de migration depuis PDIndexer.
+
+**Premier outil utile au laboratoire** = phases 0 → 5 : charger un `.xy`, superposer Au ou Pt,
+ajuster les raies, affiner la maille, obtenir P avec son incertitude.
+
+---
+
+## 4. Décisions
+
+| # | Sujet | Décision (2026-12-17) |
+|---|---|---|
+| 1 | Bibliothèque d'interface | **egui/eframe**. Tauri + React (choix de Dioptas) reste possible plus tard : le cœur est indépendant de l'interface |
+| 2 | Plateformes | **Linux + Windows** |
+| 3 | Formats d'entrée | **`.xy`** (pyFAI / Dioptas) uniquement |
+| 4 | Automatisation | **Aucune** pour l'instant |
+| 5 | Groupes d'espace | **Bibliothèque externe, à confirmer** (`moyo` ou `phasesmith-crystallography`) : tâche T3.0 |
+| 6 | Langue de l'interface | **Anglais** |
+| 7 | Licence | **MIT** |
+| 8 | Diffusion du code | **Dépôt privé** |
+
+Autres décisions de périmètre : X synchrotron uniquement ; pas de prétraitement ni de soustraction
+de fond ; fits pic par pic comme PDIndexer ; **jamais de décalage de zéro en 2θ** ; EOS isothermes ;
+Le Bail / Rietveld peut-être plus tard.
+
+---
+
+## 5. Journal des sessions
+
+| Date | Tâches | Notes / reste à faire |
+|---|---|---|
+| 2026-12-17 | Plan initial, puis recentrage | Périmètre réduit à : X synchrotron intégré (2θ ou d), pas de prétraitement, pas de fond soustrait, EOS isothermes. Fits pic par pic comme PDIndexer, jamais de décalage de zéro 2θ. Le Bail/Rietveld : peut-être plus tard. QCM répondu (voir §4). Prochaine tâche : T0.1 |
