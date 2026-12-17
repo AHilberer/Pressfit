@@ -61,6 +61,8 @@ cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo run -p pressfit-app
+# Aperçu de l'interface en PNG (clair et sombre), sans ouvrir de fenêtre ; GPU nécessaire :
+PRESSFIT_PREVIEW_DIR=<dossier> cargo test -p pressfit-app -- --ignored render_preview
 ```
 
 Les trois premières doivent passer avant chaque commit ; la CI (GitHub Actions, Linux + Windows)

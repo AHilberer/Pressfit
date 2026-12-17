@@ -15,8 +15,14 @@ path = "src/main.rs"
 
 [dependencies]
 pressfit-core.workspace = true
-pressfit-cryst.workspace = true
 pressfit-io.workspace = true
+eframe.workspace = true
+anyhow.workspace = true
+
+[dev-dependencies]
+egui_kittest = { workspace = true, features = ["wgpu", "snapshot"] }
+image = { workspace = true }
+egui_system_font_provider.workspace = true
 
 [lints]
 workspace = true

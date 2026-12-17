@@ -5,18 +5,22 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.95"
 license = "MIT"
 authors = ["Antoine Hilberer"]
 repository = "https://github.com/AHilberer/Pressfit"
 
 [workspace.dependencies]
 pressfit-core = { path = "crates/pressfit-core" }
-pressfit-cryst = { path = "crates/pressfit-cryst" }
 pressfit-io = { path = "crates/pressfit-io" }
 thiserror = "2.0"
 approx = "0.7"
 proptest = "1.12"
+eframe = "0.38"
+anyhow = "1"
+egui_kittest = "0.38"
+egui_system_font_provider = "0.38"
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
