@@ -32,6 +32,20 @@ pub enum CrystError {
     /// Too many reflections to enumerate (huge cell or tiny d-spacing).
     #[error("too many reflections: enlarge the minimum d-spacing or reduce the 2θ range")]
     TooManyReflections,
+    /// The structure has no atomic site.
+    #[error("the structure has no atoms")]
+    NoAtoms,
+    /// A site has an invalid coordinate, occupancy or displacement parameter.
+    #[error("site {label}: {message}")]
+    InvalidSite {
+        /// Site label.
+        label: String,
+        /// What is wrong.
+        message: String,
+    },
+    /// No X-ray form factor for this species.
+    #[error("unknown chemical species \"{0}\"")]
+    UnknownSpecies(String),
     /// Unexpected failure inside the symmetry backend.
     #[error("symmetry backend error: {0}")]
     Backend(String),

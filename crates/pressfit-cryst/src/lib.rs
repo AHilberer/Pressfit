@@ -1,7 +1,7 @@
 //! Pressfit crystallography.
 //!
-//! Unit cells, space groups and the cell-parameter constraints they impose, and reflection lists.
-//! X-ray intensities and CIF import come next (tasks T3.3 and T3.4 of `PLAN.md`).
+//! Unit cells, space groups and the cell-parameter constraints they impose, reflection lists and
+//! relative X-ray intensities. CIF import comes next (task T3.4 of `PLAN.md`).
 //!
 //! The space-group tables and the symmetry arithmetic come from PhaseSmith
 //! (`phasesmith-crystallography` and `phasesmith-io`, MIT licence, by Clemens Prescher), which
@@ -13,12 +13,14 @@
 mod cell;
 mod constraints;
 mod error;
+mod intensity;
 mod reflections;
 mod space_group;
 
 pub use cell::{Hkl, UnitCell};
 pub use constraints::{CellConstraints, CellParameter, ParameterRule};
 pub use error::CrystError;
+pub use intensity::{AtomSite, IntensityCalculator, IntensityOptions};
 pub use reflections::{
     Reflection, ReflectionGenerator, ReflectionLine, ReflectionRange, format_hkl,
 };
