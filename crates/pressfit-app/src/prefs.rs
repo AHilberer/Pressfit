@@ -57,6 +57,7 @@ pub struct Preferences {
     pub missing_axis: SavedAxis,
     pub plot_axis: SavedAxis,
     pub log_scale: bool,
+    pub line_labels: bool,
     pub show_profiles: bool,
     pub show_inspector: bool,
 }
@@ -71,6 +72,7 @@ impl Default for Preferences {
             missing_axis: SavedAxis::TwoTheta,
             plot_axis: SavedAxis::TwoTheta,
             log_scale: false,
+            line_labels: true,
             show_profiles: true,
             show_inspector: true,
         }

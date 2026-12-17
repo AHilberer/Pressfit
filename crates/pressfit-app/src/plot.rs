@@ -61,6 +61,8 @@ pub struct PlotSettings {
     /// Vertical shift between consecutive profiles, as a fraction of the largest intensity
     /// (linear scale) or in decades (log scale).
     pub offset: f64,
+    /// Write the hkl of each crystal line at the foot of its bar.
+    pub line_labels: bool,
 }
 
 impl Default for PlotSettings {
@@ -69,6 +71,7 @@ impl Default for PlotSettings {
             axis: Axis::TwoTheta,
             log_scale: false,
             offset: 0.0,
+            line_labels: true,
         }
     }
 }
@@ -231,7 +234,7 @@ pub fn clamp_range(low: f64, high: f64, limit_low: f64, limit_high: f64) -> (f64
 }
 
 /// The widest useful view: every drawn point plus a small margin. `None` without data.
-fn view_limit(min: [f64; 2], max: [f64; 2]) -> Option<PlotBounds> {
+pub fn view_limit(min: [f64; 2], max: [f64; 2]) -> Option<PlotBounds> {
     let ok = (0..2).all(|i| min[i].is_finite() && max[i].is_finite() && max[i] >= min[i]);
     ok.then(|| {
         let margin = |i: usize| (max[i] - min[i]) * VIEW_MARGIN;
@@ -275,6 +278,66 @@ pub fn view_action(
     } else {
         None
     }
+}
+
+/// Dioptas-like mouse on `plot`: left drag = zoom rectangle, middle drag = pan, double-click =
+/// full view; the wheel and the right button are handled by [`view_gestures`].
+pub fn dioptas_mouse(plot: Plot<'_>) -> Plot<'_> {
+    plot.boxed_zoom_pointer_button(egui::PointerButton::Primary)
+        .pan_pointer_button(egui::PointerButton::Middle)
+        .allow_scroll(false)
+        .allow_zoom(false)
+        .allow_double_click_reset(true)
+}
+
+/// Applies this frame's wheel and right-button gestures (see [`view_action`]) inside a plot
+/// built with [`dioptas_mouse`], then keeps the view within `limit` (the widest useful view).
+/// `resetting`: the view is being re-fitted this frame. Returns whether the full view was
+/// asked for: build the plot with `.reset()` at the next frame.
+pub fn view_gestures(
+    plot_ui: &mut egui_plot::PlotUi<'_>,
+    limit: Option<PlotBounds>,
+    resetting: bool,
+) -> bool {
+    let response = plot_ui.response().clone();
+    let scroll = if response.hovered() {
+        plot_ui.ctx().input(|i| i.smooth_scroll_delta.y)
+    } else {
+        0.0
+    };
+    let action = view_action(
+        response.clicked_by(egui::PointerButton::Secondary),
+        response.double_clicked_by(egui::PointerButton::Secondary),
+        scroll,
+    );
+    // Zoom, then keep the view within the data (no zooming or panning out beyond the point
+    // where every curve is visible). Skipped while the view is being re-fitted.
+    let refitting = resetting || plot_ui.auto_bounds().any();
+    let mut bounds = plot_ui.plot_bounds();
+    if let (Some(ViewAction::ZoomAroundPointer(factor)), Some(center)) =
+        (action, plot_ui.pointer_coordinate())
+    {
+        bounds.zoom(egui::vec2(factor, factor), center);
+    }
+    if let Some(limit) = limit.filter(|_| !refitting || action.is_some()) {
+        let x = clamp_range(
+            bounds.min()[0],
+            bounds.max()[0],
+            limit.min()[0],
+            limit.max()[0],
+        );
+        let y = clamp_range(
+            bounds.min()[1],
+            bounds.max()[1],
+            limit.min()[1],
+            limit.max()[1],
+        );
+        bounds = PlotBounds::from_min_max([x.0, y.0], [x.1, y.1]);
+    }
+    if bounds != plot_ui.plot_bounds() && !resetting {
+        plot_ui.set_plot_bounds(bounds);
+    }
+    action == Some(ViewAction::Reset)
 }
 
 /// Inputs of [`show_plot`] besides the profiles.
@@ -371,22 +434,16 @@ pub fn show_plot(
         "Intensity"
     };
     let log_scale = settings.log_scale;
-    let mut plot = Plot::new("profile_plot")
-        .x_axis_label(settings.axis.label())
-        .y_axis_label(y_label)
-        .label_formatter(move |hover| hover_label(hover, log_scale))
-        // Dioptas-like mouse: left drag = zoom rectangle, middle drag = pan; the wheel and the
-        // right button are handled below.
-        .boxed_zoom_pointer_button(if context.line_mode {
-            // No zoom rectangle while a line is grabbed (Extra2 is never used for that).
-            egui::PointerButton::Extra2
-        } else {
-            egui::PointerButton::Primary
-        })
-        .pan_pointer_button(egui::PointerButton::Middle)
-        .allow_scroll(false)
-        .allow_zoom(false)
-        .allow_double_click_reset(true);
+    let mut plot = dioptas_mouse(
+        Plot::new("profile_plot")
+            .x_axis_label(settings.axis.label())
+            .y_axis_label(y_label)
+            .label_formatter(move |hover| hover_label(hover, log_scale)),
+    );
+    if context.line_mode {
+        // No zoom rectangle while a line is grabbed (Extra2 is never used for that).
+        plot = plot.boxed_zoom_pointer_button(egui::PointerButton::Extra2);
+    }
     if let Some((low, high)) = default_x_range(settings.axis, data_min[0], data_max[0]) {
         plot = plot.default_x_bounds(low, high);
     }
@@ -397,55 +454,13 @@ pub fn show_plot(
         for line in lines {
             plot_ui.add(line);
         }
-        let response = plot_ui.response().clone();
-        let scroll = if response.hovered() {
-            plot_ui.ctx().input(|i| i.smooth_scroll_delta.y)
-        } else {
-            0.0
-        };
-        let action = view_action(
-            response.clicked_by(egui::PointerButton::Secondary),
-            response.double_clicked_by(egui::PointerButton::Secondary),
-            scroll,
-        );
-        // Zoom, then keep the view within the data (no zooming or panning out beyond the point
-        // where every curve is visible). Skipped while the view is being re-fitted.
-        let refitting = reset || plot_ui.auto_bounds().any();
-        let mut bounds = plot_ui.plot_bounds();
-        if let (Some(ViewAction::ZoomAroundPointer(factor)), Some(center)) =
-            (action, plot_ui.pointer_coordinate())
-        {
-            bounds.zoom(egui::vec2(factor, factor), center);
-        }
-        if let Some(limit) =
-            view_limit(data_min, data_max).filter(|_| !refitting || action.is_some())
-        {
-            let x = clamp_range(
-                bounds.min()[0],
-                bounds.max()[0],
-                limit.min()[0],
-                limit.max()[0],
-            );
-            let y = clamp_range(
-                bounds.min()[1],
-                bounds.max()[1],
-                limit.min()[1],
-                limit.max()[1],
-            );
-            bounds = PlotBounds::from_min_max([x.0, y.0], [x.1, y.1]);
-        }
-        if bounds != plot_ui.plot_bounds() && !reset {
-            plot_ui.set_plot_bounds(bounds);
-        }
-        (
-            plot_ui.pointer_coordinate(),
-            action == Some(ViewAction::Reset),
-        )
+        let reset_requested = view_gestures(plot_ui, view_limit(data_min, data_max), reset);
+        (plot_ui.pointer_coordinate(), reset_requested)
     });
     let (pointer, reset_requested) = response.inner;
     outcome.reset_requested = reset_requested;
     let bars = crystal_bars(context, &response.transform, &mut outcome.skipped);
-    draw_bars(ui, &response.transform, &bars);
+    draw_bars(ui, &response.transform, &bars, settings.line_labels);
     line_interaction(ui, &response, context, &bars, &mut outcome);
     if response.response.hovered()
         && let Some(point) = pointer
@@ -472,7 +487,10 @@ struct Bar {
     top: f32,
     color: Color32,
     width: f32,
+    /// Hover text.
     label: String,
+    /// hkl, written at the foot of the bar.
+    hkl: String,
 }
 
 /// Bar height (fraction of a 100 % bar) for a relative intensity.
@@ -530,6 +548,7 @@ fn crystal_bars(
                     overlay.color.gamma_multiply(0.7)
                 },
                 width: if overlay.active { 2.0 } else { 1.2 },
+                hkl: line.label.clone(),
                 label: format!(
                     "{} {}\nd {:.5} Å{intensity}",
                     overlay.name, line.label, line.d_spacing
@@ -540,7 +559,10 @@ fn crystal_bars(
     bars
 }
 
-fn draw_bars(ui: &egui::Ui, transform: &PlotTransform, bars: &[Bar]) {
+/// Size of the hkl labels at the foot of the bars.
+const LABEL_SIZE: f32 = 10.0;
+
+fn draw_bars(ui: &egui::Ui, transform: &PlotTransform, bars: &[Bar], labels: bool) {
     let frame = *transform.frame();
     let painter = ui.painter_at(frame);
     for bar in bars {
@@ -552,6 +574,43 @@ fn draw_bars(ui: &egui::Ui, transform: &PlotTransform, bars: &[Bar]) {
             egui::Stroke::new(bar.width, bar.color),
         );
     }
+    if labels {
+        for (bar, galley) in label_layout(ui, bars) {
+            // Turned a quarter left: the text reads upward from the foot of the bar, on its
+            // right side.
+            let position = egui::pos2(bar.x + 1.5, frame.bottom() - 3.0);
+            painter.add(
+                egui::epaint::TextShape::new(position, galley, bar.color)
+                    .with_angle(-std::f32::consts::FRAC_PI_2),
+            );
+        }
+    }
+}
+
+/// Labels that fit: the active crystal's first, then from left to right, each skipped if it
+/// would overlap a label already placed.
+fn label_layout<'a>(
+    ui: &egui::Ui,
+    bars: &'a [Bar],
+) -> Vec<(&'a Bar, std::sync::Arc<egui::Galley>)> {
+    let mut order: Vec<&Bar> = bars.iter().collect();
+    order.sort_by(|a, b| b.hit.active.cmp(&a.hit.active).then(a.x.total_cmp(&b.x)));
+    let font = egui::FontId::proportional(LABEL_SIZE);
+    let mut placed: Vec<(f32, f32)> = Vec::new();
+    let mut labels = Vec::new();
+    for bar in order {
+        let galley = ui
+            .painter()
+            .layout_no_wrap(bar.hkl.clone(), font.clone(), bar.color);
+        // After the turn, the text height is its width on screen.
+        let span = (bar.x + 1.5, bar.x + 1.5 + galley.size().y);
+        if placed.iter().any(|&(a, b)| span.0 < b && a < span.1) {
+            continue;
+        }
+        placed.push(span);
+        labels.push((bar, galley));
+    }
+    labels
 }
 
 /// The bar under `pointer`, active crystal first; `None` if no bar is within reach.

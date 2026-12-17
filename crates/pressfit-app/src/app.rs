@@ -166,6 +166,7 @@ impl PressfitApp {
         }
         self.plot.axis = prefs.plot_axis.into();
         self.plot.log_scale = prefs.log_scale;
+        self.plot.line_labels = prefs.line_labels;
         self.show_profiles = prefs.show_profiles;
         self.show_inspector = prefs.show_inspector;
         self
@@ -181,6 +182,7 @@ impl PressfitApp {
             missing_axis: self.missing_info.axis.into(),
             plot_axis: self.plot.axis.into(),
             log_scale: self.plot.log_scale,
+            line_labels: self.plot.line_labels,
             show_profiles: self.show_profiles,
             show_inspector: self.show_inspector,
         }
@@ -1380,6 +1382,8 @@ impl PressfitApp {
                 self.plot.offset = 0.0;
                 self.drawn_axis = None;
             }
+            ui.checkbox(&mut self.plot.line_labels, "hkl labels")
+                .on_hover_text("Write the hkl of each crystal line at the foot of its bar");
             ui.separator();
             ui.label("Offset");
             let slider = if self.plot.log_scale {
@@ -2671,6 +2675,7 @@ mod tests {
                                 axis: Axis::DSpacing,
                                 log_scale: true,
                                 offset: 0.5,
+                                ..PlotSettings::default()
                             };
                         }
                         app

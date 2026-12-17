@@ -10,6 +10,7 @@ use pressfit_cryst::{CellConstraints, CellParameter};
 
 use crate::batch::{BatchEntry, BatchRun};
 use crate::fitting::FitSession;
+use crate::plot::{dioptas_mouse, view_gestures, view_limit};
 
 /// What is drawn against the profile number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -331,6 +332,11 @@ pub struct SeriesWindow {
     pub log_map: bool,
     pub show_positions: bool,
     map: Option<(MapKey, TextureHandle, (f64, f64))>,
+    /// Re-fit the view of the map / of the quantity plot at the next frame.
+    reset_map: bool,
+    reset_quantity: bool,
+    /// Quantity and line drawn at the previous frame (a change re-fits the view).
+    drawn: Option<(Quantity, Option<String>)>,
 }
 
 impl Default for SeriesWindow {
@@ -342,6 +348,9 @@ impl Default for SeriesWindow {
             log_map: true,
             show_positions: true,
             map: None,
+            reset_map: false,
+            reset_quantity: false,
+            drawn: None,
         }
     }
 }
@@ -494,6 +503,7 @@ impl SeriesWindow {
                         .load_texture("series_map", map_image(&map), TextureOptions::NEAREST);
                 (key, texture, map.x_range)
             });
+            self.reset_map = true;
         }
         let Some((_, texture, (low, high))) = &self.map else {
             ui.weak("No profile of the series can be drawn on this axis.");
@@ -517,11 +527,16 @@ impl SeriesWindow {
             }
         }
         let mut clicked = None;
-        Plot::new("series_map_plot")
+        let reset = std::mem::take(&mut self.reset_map);
+        let limit = view_limit([*low, 0.5], [*high, count + 0.5]);
+        let mut plot = dioptas_mouse(Plot::new("series_map_plot"))
             .height(height)
             .x_axis_label(axis.label())
-            .y_axis_label("Profile #")
-            .allow_scroll(false)
+            .y_axis_label("Profile #");
+        if reset {
+            plot = plot.reset();
+        }
+        let reset_requested = plot
             .show(ui, |plot_ui| {
                 plot_ui.image(PlotImage::new(
                     "map",
@@ -549,13 +564,16 @@ impl SeriesWindow {
                 {
                     clicked = rank_at(point.y, series.len());
                 }
-            });
+                view_gestures(plot_ui, limit, reset)
+            })
+            .inner;
+        self.reset_map |= reset_requested;
         clicked
     }
 
     /// Chosen quantity against the profile number; returns the rank clicked.
     fn quantity_plot(
-        &self,
+        &mut self,
         ui: &mut egui::Ui,
         batch: &BatchRun,
         selected: Option<usize>,
@@ -577,11 +595,27 @@ impl SeriesWindow {
             (true, Some(line)) => format!("{} {line}", self.quantity.label()),
             _ => self.quantity.label(),
         };
-        Plot::new("series_quantity_plot")
+        let drawn = Some((self.quantity, self.line.clone()));
+        if self.drawn != drawn {
+            self.drawn = drawn;
+            self.reset_quantity = true;
+        }
+        let reset = std::mem::take(&mut self.reset_quantity);
+        let (mut min, mut max) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for &(x, v, e) in &values {
+            let e = if e.is_finite() { e } else { 0.0 };
+            min = [min[0].min(x), min[1].min(v - e)];
+            max = [max[0].max(x), max[1].max(v + e)];
+        }
+        let limit = view_limit(min, max);
+        let mut plot = dioptas_mouse(Plot::new("series_quantity_plot"))
             .height(height)
             .x_axis_label("Profile #")
-            .y_axis_label(name.clone())
-            .allow_scroll(false)
+            .y_axis_label(name.clone());
+        if reset {
+            plot = plot.reset();
+        }
+        let reset_requested = plot
             .show(ui, |plot_ui| {
                 let points: Vec<[f64; 2]> = values.iter().map(|&(x, v, _)| [x, v]).collect();
                 for &(x, v, e) in &values {
@@ -613,7 +647,10 @@ impl SeriesWindow {
                 {
                     clicked = rank_at(point.x, batch.total);
                 }
-            });
+                view_gestures(plot_ui, limit, reset)
+            })
+            .inner;
+        self.reset_quantity |= reset_requested;
         clicked
     }
 }
