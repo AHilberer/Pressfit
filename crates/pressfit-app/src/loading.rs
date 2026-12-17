@@ -128,6 +128,8 @@ pub struct MissingInfoDialog {
     pub unit: WavelengthUnit,
     pub apply_to_all: bool,
     pub error: Option<String>,
+    /// Last wavelength used (Å), remembered between sessions.
+    pub last_wavelength: Option<f64>,
 }
 
 impl Default for MissingInfoDialog {
@@ -138,6 +140,7 @@ impl Default for MissingInfoDialog {
             unit: WavelengthUnit::Angstrom,
             apply_to_all: false,
             error: None,
+            last_wavelength: None,
         }
     }
 }
@@ -145,6 +148,7 @@ impl Default for MissingInfoDialog {
 impl MissingInfoDialog {
     /// Pre-fills the wavelength field with the last value used.
     pub fn remember_wavelength(&mut self, wavelength: f64) {
+        self.last_wavelength = Some(wavelength);
         self.wavelength_text = match self.unit {
             WavelengthUnit::Angstrom => format!("{wavelength}"),
             WavelengthUnit::KiloElectronVolt => {

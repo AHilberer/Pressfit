@@ -8,8 +8,10 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, Align, Key, KeyboardShortcut, Layout, Modifiers, RichText};
 use pressfit_core::{Axis, Profile};
 
+use crate::loading::WavelengthUnit;
 use crate::loading::{self, DialogAction, FilePicker, MissingInfoDialog, PendingFile};
 use crate::plot::{self, PALETTE, PlotEntry, PlotSettings, Readout};
+use crate::prefs::{self, Preferences};
 
 const QUIT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Q);
 const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
@@ -57,6 +59,8 @@ pub struct PressfitApp {
     missing_info: MissingInfoDialog,
     /// Folder of the last loaded file, where the file dialog opens.
     last_dir: Option<PathBuf>,
+    /// Most recently loaded files, most recent first.
+    recent_files: Vec<PathBuf>,
 }
 
 impl PressfitApp {
@@ -80,6 +84,42 @@ impl PressfitApp {
             pending: VecDeque::new(),
             missing_info: MissingInfoDialog::default(),
             last_dir: None,
+            recent_files: Vec::new(),
+        }
+    }
+
+    /// Restores the state saved by [`PressfitApp::preferences`] in a previous session.
+    pub fn with_preferences(mut self, prefs: Preferences) -> Self {
+        self.recent_files = prefs.recent_files;
+        self.last_dir = prefs.last_dir;
+        self.missing_info.axis = prefs.missing_axis.into();
+        self.missing_info.unit = if prefs.wavelength_in_kev {
+            WavelengthUnit::KiloElectronVolt
+        } else {
+            WavelengthUnit::Angstrom
+        };
+        if let Some(w) = prefs.last_wavelength {
+            self.missing_info.remember_wavelength(w);
+        }
+        self.plot.axis = prefs.plot_axis.into();
+        self.plot.log_scale = prefs.log_scale;
+        self.show_profiles = prefs.show_profiles;
+        self.show_inspector = prefs.show_inspector;
+        self
+    }
+
+    /// What should be remembered for the next session.
+    pub fn preferences(&self) -> Preferences {
+        Preferences {
+            recent_files: self.recent_files.clone(),
+            last_dir: self.last_dir.clone(),
+            last_wavelength: self.missing_info.last_wavelength,
+            wavelength_in_kev: self.missing_info.unit == WavelengthUnit::KiloElectronVolt,
+            missing_axis: self.missing_info.axis.into(),
+            plot_axis: self.plot.axis.into(),
+            log_scale: self.plot.log_scale,
+            show_profiles: self.show_profiles,
+            show_inspector: self.show_inspector,
         }
     }
 
@@ -128,6 +168,7 @@ impl PressfitApp {
                     self.missing_info.remember_wavelength(w);
                 }
                 self.last_dir = path.parent().map(Path::to_path_buf);
+                prefs::push_recent(&mut self.recent_files, path);
                 let color = PALETTE[self.profiles.len() % PALETTE.len()];
                 self.profiles.push(LoadedProfile {
                     profile,
@@ -259,6 +300,7 @@ impl PressfitApp {
                 if ui.add_enabled(!self.file_picker.is_open(), open).clicked() {
                     self.open_dialog(ui.ctx());
                 }
+                self.recent_menu(ui);
                 ui.separator();
                 if ui
                     .add(egui::Button::new("Quit").shortcut_text(ui.ctx().format_shortcut(&QUIT)))
@@ -277,6 +319,32 @@ impl PressfitApp {
             ui.menu_button("Help", |ui| {
                 ui.label(format!("Pressfit {}", env!("CARGO_PKG_VERSION")));
                 ui.label("Peak fitting and cell refinement for synchrotron X-ray diffraction.");
+            });
+        });
+    }
+
+    fn recent_menu(&mut self, ui: &mut egui::Ui) {
+        let enabled = !self.recent_files.is_empty();
+        ui.add_enabled_ui(enabled, |ui| {
+            ui.menu_button("Open Recent", |ui| {
+                let mut chosen = None;
+                for path in &self.recent_files {
+                    let exists = path.exists();
+                    let response = ui
+                        .add_enabled(exists, egui::Button::new(file_name(path)))
+                        .on_hover_text(path.display().to_string())
+                        .on_disabled_hover_text(format!("{} (missing)", path.display()));
+                    if response.clicked() {
+                        chosen = Some(path.clone());
+                    }
+                }
+                ui.separator();
+                if ui.button("Clear list").clicked() {
+                    self.recent_files.clear();
+                }
+                if let Some(path) = chosen {
+                    self.load_files(&[path]);
+                }
             });
         });
     }
@@ -479,6 +547,10 @@ impl eframe::App for PressfitApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.show(ui);
     }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        eframe::set_value(storage, eframe::APP_KEY, &self.preferences());
+    }
 }
 
 /// Dims the window and shows a hint while files are dragged over it.
@@ -618,6 +690,74 @@ mod tests {
         app.handle_dialog(DialogAction::CancelAll);
         assert!(app.pending.is_empty());
         assert_eq!(app.profiles.len(), 2);
+    }
+
+    /// In-memory stand-in for eframe's on-disk storage.
+    #[derive(Default)]
+    struct MemoryStorage(std::collections::HashMap<String, String>);
+
+    impl eframe::Storage for MemoryStorage {
+        fn get_string(&self, key: &str) -> Option<String> {
+            self.0.get(key).cloned()
+        }
+        fn set_string(&mut self, key: &str, value: String) {
+            self.0.insert(key.to_owned(), value);
+        }
+        fn remove_string(&mut self, key: &str) {
+            self.0.remove(key);
+        }
+        fn flush(&mut self) {}
+    }
+
+    #[test]
+    fn preferences_survive_a_restart() {
+        let ctx = egui::Context::default();
+        let mut app = PressfitApp::new(&ctx);
+        app.load_files(&[corpus("gold_pyFAI.xy"), corpus("gold_dioptas.xy")]);
+        app.plot.axis = Axis::Q;
+        app.plot.log_scale = true;
+        app.show_inspector = false;
+        app.missing_info.unit = WavelengthUnit::KiloElectronVolt;
+
+        let mut storage = MemoryStorage::default();
+        eframe::App::save(&mut app, &mut storage);
+        let saved: Preferences = eframe::get_value(&storage, eframe::APP_KEY).unwrap();
+        let restored = PressfitApp::new(&ctx).with_preferences(saved.clone());
+
+        assert_eq!(restored.preferences(), saved);
+        assert_eq!(restored.recent_files[0], corpus("gold_dioptas.xy"));
+        assert_eq!(restored.recent_files.len(), 2);
+        assert_eq!(
+            restored.last_dir,
+            corpus("gold_dioptas.xy").parent().map(Path::to_path_buf)
+        );
+        approx::assert_relative_eq!(
+            restored.missing_info.last_wavelength.unwrap(),
+            0.3738,
+            epsilon = 1e-12
+        );
+        assert_eq!(restored.missing_info.wavelength_text, "33.1686");
+        assert_eq!(restored.plot.axis, Axis::Q);
+        assert!(restored.plot.log_scale && !restored.show_inspector);
+        // Profiles themselves are not restored: that is the job of project files (phase 6).
+        assert!(restored.profiles.is_empty());
+    }
+
+    #[test]
+    fn unreadable_preferences_fall_back_to_defaults() {
+        let mut storage = MemoryStorage::default();
+        eframe::Storage::set_string(&mut storage, eframe::APP_KEY, "not ron".to_owned());
+        assert_eq!(
+            eframe::get_value::<Preferences>(&storage, eframe::APP_KEY),
+            None
+        );
+        eframe::Storage::set_string(
+            &mut storage,
+            eframe::APP_KEY,
+            "(log_scale: true)".to_owned(),
+        );
+        let partial: Preferences = eframe::get_value(&storage, eframe::APP_KEY).unwrap();
+        assert!(partial.log_scale && partial.show_profiles);
     }
 
     #[test]

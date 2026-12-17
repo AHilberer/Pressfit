@@ -5,6 +5,7 @@
 mod app;
 mod loading;
 mod plot;
+mod prefs;
 
 use app::PressfitApp;
 
@@ -23,7 +24,11 @@ fn main() -> anyhow::Result<()> {
         "Pressfit",
         options,
         Box::new(move |cc| {
-            let mut app = PressfitApp::new(&cc.egui_ctx);
+            let preferences = cc
+                .storage
+                .and_then(|s| eframe::get_value(s, eframe::APP_KEY))
+                .unwrap_or_default();
+            let mut app = PressfitApp::new(&cc.egui_ctx).with_preferences(preferences);
             app.load_files(&files);
             Ok(Box::new(app))
         }),

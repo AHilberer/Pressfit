@@ -20,6 +20,7 @@ eframe = "0.38"
 anyhow = "1"
 egui_plot = "0.39"
 rfd = "0.18"
+serde = { version = "1", features = ["derive"] }
 egui_kittest = "0.38"
 egui_system_font_provider = "0.38"
 image = { version = "0.25", default-features = false, features = ["png"] }
