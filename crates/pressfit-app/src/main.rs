@@ -7,6 +7,7 @@
 //! Wayland anyway (sharper with fractional scaling, but no drag and drop).
 
 mod app;
+mod batch;
 mod crystals;
 mod fitting;
 mod loading;

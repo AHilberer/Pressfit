@@ -8,6 +8,8 @@ use std::collections::HashSet;
 use std::sync::mpsc;
 
 use eframe::egui::{self, RichText};
+
+use crate::batch::Chaining;
 use pressfit_core::axis::convert;
 use pressfit_core::{Axis, BackgroundKind, FittedPeak, PeakFitSettings, PeakShape, fit_peaks};
 use pressfit_cryst::{
@@ -27,6 +29,7 @@ pub struct FitSettings {
     pub initial_fwhms: [f64; 3],
     pub decomposition: bool,
     pub weighting: RefinementWeighting,
+    pub chaining: Chaining,
 }
 
 impl Default for FitSettings {
@@ -40,6 +43,7 @@ impl Default for FitSettings {
             initial_fwhms: [0.05, 0.0008, 0.004],
             decomposition: false,
             weighting: RefinementWeighting::PdIndexer,
+            chaining: Chaining::Chained,
         }
     }
 }
@@ -369,6 +373,23 @@ pub enum FitAction {
     ApplyCell,
     Copy,
     Export,
+    /// Fit the active crystal on every profile.
+    FitSeries,
+    CancelSeries,
+}
+
+/// State of the jobs and of the selection, for the settings row.
+pub struct PanelState<'a> {
+    /// Axis of the selected profile.
+    pub axis: Axis,
+    /// A single fit or a series is running.
+    pub running: bool,
+    /// Why the selected profile cannot be fitted.
+    pub can_fit: Option<&'a str>,
+    /// Why the series cannot be fitted.
+    pub can_fit_series: Option<&'a str>,
+    /// Profiles done and total of the running series.
+    pub series_progress: Option<(usize, usize)>,
 }
 
 /// Settings row, table and refined cell. `cell` is the current cell of the crystal (for the
@@ -378,17 +399,29 @@ pub fn fit_panel(
     settings: &mut FitSettings,
     session: Option<&mut FitSession>,
     cell: Option<&UnitCell>,
-    axis: Axis,
-    running: bool,
-    can_fit: Option<&str>,
+    state: &PanelState,
 ) -> Option<FitAction> {
+    let PanelState {
+        axis,
+        running,
+        can_fit,
+        ..
+    } = *state;
     let mut action = None;
     ui.horizontal_wrapped(|ui| {
+        if let Some(a) = series_controls(ui, settings, state) {
+            action = Some(a);
+        }
+        ui.separator();
         let fit = ui
             .add_enabled(
                 can_fit.is_none() && !running,
-                egui::Button::new(if running { "Fitting…" } else { "Fit peaks" })
-                    .shortcut_text(ui.ctx().format_shortcut(&FIT)),
+                egui::Button::new(if running && state.series_progress.is_none() {
+                    "Fitting…"
+                } else {
+                    "Fit peaks"
+                })
+                .shortcut_text(ui.ctx().format_shortcut(&FIT)),
             )
             .on_hover_text("Fit the ticked lines of the active crystal, then refine its cell");
         if let Some(reason) = can_fit {
@@ -485,6 +518,51 @@ pub fn fit_panel(
             }
         });
     });
+    action
+}
+
+/// Series button, chaining and progress (first group of the settings row, on its own line).
+fn series_controls(
+    ui: &mut egui::Ui,
+    settings: &mut FitSettings,
+    state: &PanelState,
+) -> Option<FitAction> {
+    let mut action = None;
+    if let Some((done, total)) = state.series_progress {
+        ui.add(
+            egui::ProgressBar::new(done as f32 / total.max(1) as f32)
+                .desired_width(160.0)
+                .text(format!("{done} / {total} profiles")),
+        );
+        if ui.button("Cancel").clicked() {
+            action = Some(FitAction::CancelSeries);
+        }
+    } else {
+        let button = ui
+            .add_enabled(
+                state.can_fit_series.is_none() && !state.running,
+                egui::Button::new("Fit series"),
+            )
+            .on_hover_text(
+                "Fit the active crystal on every profile, in list order, starting from its \
+                 cell: set it on the first profile",
+            );
+        if let Some(reason) = state.can_fit_series {
+            button.on_disabled_hover_text(reason);
+        } else if button.clicked() {
+            action = Some(FitAction::FitSeries);
+        }
+        egui::ComboBox::from_id_salt("chaining")
+            .selected_text(settings.chaining.label())
+            .show_ui(ui, |ui| {
+                for chaining in Chaining::ALL {
+                    ui.selectable_value(&mut settings.chaining, chaining, chaining.label())
+                        .on_hover_text(chaining.description());
+                }
+            })
+            .response
+            .on_hover_text(settings.chaining.description());
+    }
     action
 }
 

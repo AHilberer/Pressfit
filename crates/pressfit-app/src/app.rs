@@ -11,11 +11,12 @@ use pressfit_core::axis::convert;
 use pressfit_core::{Axis, Profile};
 use pressfit_cryst::{CellParameter, Crystal, Hkl, IntensityOptions};
 
+use crate::batch::{BatchInput, BatchJob, BatchProfile, BatchRun};
 use crate::crystals::{
     self, COARSE_FACTOR, CRYSTAL_PALETTE, FINE_STEP, LibraryAction, LibraryWindow, SessionCrystal,
     StructureEditor,
 };
-use crate::fitting::{self, FitAction, FitInput, FitJob, FitSession, FitSettings};
+use crate::fitting::{self, FitAction, FitInput, FitJob, FitSession, FitSettings, PanelState};
 use crate::loading::WavelengthUnit;
 use crate::loading::{self, DialogAction, FilePicker, FileRequest, MissingInfoDialog, PendingFile};
 use crate::plot::{
@@ -99,6 +100,9 @@ pub struct PressfitApp {
     fit_session: Option<FitSession>,
     fit_job: FitJob,
     show_fit_panel: bool,
+    /// Fits of the active crystal on every profile (sequential analysis).
+    batch: Option<BatchRun>,
+    batch_job: BatchJob,
     /// The left button went down over a line of the active crystal and is still held: the
     /// gesture grabs the line even if the pointer leaves it before the drag is recognised.
     pressed_on_line: bool,
@@ -139,6 +143,8 @@ impl PressfitApp {
             fit_session: None,
             fit_job: FitJob::default(),
             show_fit_panel: false,
+            batch: None,
+            batch_job: BatchJob::default(),
         }
     }
 
@@ -248,8 +254,7 @@ impl PressfitApp {
 
     /// Why profiles cannot be removed right now, if they cannot.
     fn profile_removal_blocker(&self) -> Option<&'static str> {
-        self.fit_job
-            .is_running()
+        (self.fit_job.is_running() || self.batch_job.is_running())
             .then_some("Wait for the running fit to finish")
     }
 
@@ -272,6 +277,12 @@ impl PressfitApp {
             }
             _ => {}
         }
+        if let Some(batch) = &mut self.batch {
+            batch.profile_removed(index);
+            if batch.total == 0 {
+                self.batch = None;
+            }
+        }
         self.selected = match self.selected {
             Some(s) if s == index => index
                 .checked_sub(1)
@@ -292,6 +303,7 @@ impl PressfitApp {
         self.profiles.clear();
         self.selected = None;
         self.fit_session = None;
+        self.batch = None;
         self.drawn_axis = None;
         self.status = Some((StatusKind::Info, format!("Removed {count} profile(s)")));
     }
@@ -341,6 +353,18 @@ impl PressfitApp {
             return;
         }
         self.crystals.remove(index);
+        match self.batch.as_ref().map(|b| b.crystal) {
+            Some(c) if c == index => {
+                self.batch_job.cancel();
+                self.batch = None;
+            }
+            Some(c) if c > index => {
+                if let Some(batch) = &mut self.batch {
+                    batch.crystal_removed();
+                }
+            }
+            _ => {}
+        }
         match self.fit_session.as_ref().map(|s| s.crystal) {
             Some(c) if c == index => self.fit_session = None,
             Some(c) if c > index => {
@@ -589,7 +613,8 @@ impl PressfitApp {
 
     /// Fits the ticked lines of the active crystal on the selected profile, in the background.
     fn start_fit(&mut self, ctx: &egui::Context) {
-        if self.fit_blocker().is_some() || self.fit_job.is_running() {
+        if self.fit_blocker().is_some() || self.fit_job.is_running() || self.batch_job.is_running()
+        {
             return;
         }
         let (Some(profile_index), Some(crystal_index)) = (self.selected, self.active_crystal)
@@ -687,11 +712,161 @@ impl PressfitApp {
         };
         self.status = Some((kind, text));
         self.fit_session = Some(session);
+        self.store_in_batch();
+    }
+
+    /// Why the active crystal cannot be fitted on the series, if it cannot.
+    fn series_blocker(&self) -> Option<&'static str> {
+        if self.profiles.len() < 2 {
+            Some("Load at least two profiles")
+        } else if self.active_crystal.is_none() {
+            Some("Add or select a crystal")
+        } else {
+            None
+        }
+    }
+
+    /// Fits the active crystal on every profile, in list order, in the background.
+    fn start_series(&mut self, ctx: &egui::Context) {
+        if self.series_blocker().is_some()
+            || self.fit_job.is_running()
+            || self.batch_job.is_running()
+        {
+            return;
+        }
+        let Some(crystal_index) = self.active_crystal else {
+            return;
+        };
+        let session = &self.crystals[crystal_index];
+        let generator = match session.crystal.reflection_generator() {
+            Ok(generator) => generator,
+            Err(e) => {
+                self.status = Some((StatusKind::Error, e.to_string()));
+                return;
+            }
+        };
+        let profiles: Vec<BatchProfile> = self
+            .profiles
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| BatchProfile {
+                profile: index,
+                name: entry.profile.name().to_owned(),
+                x: entry.profile.x().to_vec(),
+                y: entry.profile.y().to_vec(),
+                axis: entry.profile.axis(),
+                wavelength: entry.profile.wavelength(),
+            })
+            .collect();
+        let settings = self.fit_settings;
+        self.batch = Some(BatchRun::new(
+            crystal_index,
+            settings.chaining,
+            profiles.len(),
+        ));
+        self.batch_job.start(
+            ctx,
+            BatchInput {
+                crystal: crystal_index,
+                generator,
+                excluded: session.excluded.clone(),
+                constraints: *session.crystal.group().constraints(),
+                start_cell: *session.crystal.cell(),
+                settings,
+                weighting: settings.weighting,
+                chaining: settings.chaining,
+                profiles,
+            },
+        );
+        self.show_fit_panel = true;
+        self.status = Some((
+            StatusKind::Info,
+            format!("Fitting {} on the series…", session.crystal.name),
+        ));
+    }
+
+    /// Takes the entries finished since the last frame.
+    fn poll_series(&mut self) {
+        let (entries, finished) = self.batch_job.poll();
+        let Some(batch) = &mut self.batch else {
+            return;
+        };
+        for entry in entries {
+            if Some(entry.profile) == self.selected
+                && let Ok(session) = &entry.result
+            {
+                self.fit_session = Some(session.clone());
+            }
+            batch.insert(entry);
+        }
+        if finished {
+            let done = batch.done();
+            let failed = batch
+                .entries
+                .iter()
+                .flatten()
+                .filter(|e| e.refined_cell().is_none())
+                .count();
+            let mut text = format!("Series: {done} / {} profile(s) fitted", batch.total);
+            if failed > 0 {
+                text.push_str(&format!(", {failed} without a refined cell"));
+            }
+            if done < batch.total {
+                batch.cancelled = true;
+                text.push_str(" (cancelled)");
+            }
+            let kind = if failed > 0 || done < batch.total {
+                StatusKind::Warning
+            } else {
+                StatusKind::Info
+            };
+            self.status = Some((kind, text));
+        }
+    }
+
+    /// Shows the series result of the selected profile in the fit panel, when there is one
+    /// and the panel shows another profile.
+    fn follow_series_selection(&mut self) {
+        let (Some(batch), Some(selected)) = (&self.batch, self.selected) else {
+            return;
+        };
+        if Some(batch.crystal) != self.active_crystal
+            || self
+                .fit_session
+                .as_ref()
+                .is_some_and(|s| s.profile == selected && s.crystal == batch.crystal)
+        {
+            return;
+        }
+        if let Some(session) = batch.entry_for_profile(selected).and_then(|e| e.session()) {
+            self.fit_session = Some(session.clone());
+        }
+    }
+
+    /// Copies the fit panel's session into the series (after a refit or a change of lines),
+    /// so the series shows what the panel shows.
+    fn store_in_batch(&mut self) {
+        let (Some(batch), Some(session)) = (&mut self.batch, &self.fit_session) else {
+            return;
+        };
+        if batch.crystal != session.crystal {
+            return;
+        }
+        if let Some(entry) = batch
+            .entries
+            .iter_mut()
+            .flatten()
+            .find(|e| e.profile == session.profile)
+        {
+            entry.result = Ok(session.clone());
+        }
     }
 
     fn handle_fit_action(&mut self, ctx: &egui::Context, action: FitAction) {
         match action {
             FitAction::Fit => self.start_fit(ctx),
+            FitAction::FitSeries => self.start_series(ctx),
+            FitAction::CancelSeries => self.batch_job.cancel(),
             FitAction::Toggled(index) => {
                 let Some(session) = &mut self.fit_session else {
                     return;
@@ -707,12 +882,14 @@ impl PressfitApp {
                     }
                 }
                 session.refine();
+                self.store_in_batch();
             }
             FitAction::Reweighted => {
                 if let Some(session) = &mut self.fit_session {
                     session.weighting = self.fit_settings.weighting;
                     session.refine();
                 }
+                self.store_in_batch();
             }
             FitAction::ApplyCell => {
                 let Some(session) = &self.fit_session else {
@@ -814,15 +991,24 @@ impl PressfitApp {
             .selected_profile()
             .map_or(Axis::TwoTheta, Profile::axis);
         let cell = self.fit_cell();
-        let running = self.fit_job.is_running();
+        let series_progress = self
+            .batch_job
+            .is_running()
+            .then(|| self.batch.as_ref().map(|b| (b.done(), b.total)))
+            .flatten();
+        let state = PanelState {
+            axis,
+            running: self.fit_job.is_running() || self.batch_job.is_running(),
+            can_fit: blocker,
+            can_fit_series: self.series_blocker(),
+            series_progress,
+        };
         let action = fitting::fit_panel(
             ui,
             &mut self.fit_settings,
             self.fit_session.as_mut(),
             cell.as_ref(),
-            axis,
-            running,
-            blocker,
+            &state,
         );
         if let Some(action) = action {
             self.handle_fit_action(ui.ctx(), action);
@@ -906,6 +1092,8 @@ impl PressfitApp {
         if let Some(session) = self.fit_job.poll() {
             self.finish_fit(session);
         }
+        self.poll_series();
+        self.follow_series_selection();
         let dropped: Vec<PathBuf> = ui.input(|i| {
             i.raw
                 .dropped_files
@@ -2058,6 +2246,75 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         panic!("the fit did not finish");
+    }
+
+    fn wait_for_series(app: &mut PressfitApp) {
+        for _ in 0..4000 {
+            app.poll_series();
+            if !app.batch_job.is_running() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("the series did not finish");
+    }
+
+    /// T5.1: fit Au on the three gold profiles, chained; the fit panel follows
+    /// the selected profile and edits made there go back into the series.
+    #[test]
+    fn series_workflow() {
+        let ctx = egui::Context::default();
+        let mut app = PressfitApp::new(&ctx);
+        app.load_files(&[corpus("gold_dioptas.xy")]);
+        add_from_library(&mut app, "Au");
+        assert!(app.series_blocker().is_some());
+        app.load_files(&[corpus("gold_pyFAI.xy"), corpus("gold_pyFAI_d.xy")]);
+        assert_eq!(app.profiles.len(), 3);
+        app.crystals[0]
+            .set_cell(pressfit_cryst::UnitCell::cubic(3.977).unwrap())
+            .unwrap();
+        app.selected = Some(1);
+        app.start_series(&ctx);
+        assert!(app.batch_job.is_running());
+        // No single fit and no removal while the series runs.
+        app.start_fit(&ctx);
+        assert!(!app.fit_job.is_running());
+        app.remove_profile(0);
+        assert_eq!(app.profiles.len(), 3);
+        wait_for_series(&mut app);
+        let batch = app.batch.as_ref().unwrap();
+        assert_eq!((batch.done(), batch.total), (3, 3));
+        // The two 2θ files are the same gold pattern (a = 3.9764 Å in T4.4); the d file has a
+        // 2.7 Å step, unusable for a fit (REFERENCE.md): it fails without breaking the chain.
+        for position in [0, 1] {
+            let entry = batch.entries[position].as_ref().unwrap();
+            let a = entry.refined_cell().unwrap().a();
+            approx::assert_relative_eq!(a, 3.9764, epsilon = 2e-3);
+        }
+        assert!(batch.entries[2].as_ref().unwrap().refined_cell().is_none());
+        let status = &app.status.as_ref().unwrap().1;
+        assert!(status.contains("3 / 3") && status.contains("1 without a refined cell"));
+        assert_eq!(app.fit_session.as_ref().unwrap().profile, 1);
+
+        // Selecting another profile shows its series result.
+        app.selected = Some(0);
+        app.follow_series_selection();
+        assert_eq!(app.fit_session.as_ref().unwrap().profile, 0);
+        // Unticking a line in the panel updates the series.
+        let session = app.fit_session.as_mut().unwrap();
+        let last = session.rows.len() - 1;
+        session.rows[last].checked = false;
+        app.handle_fit_action(&ctx, FitAction::Toggled(last));
+        let entry = app.batch.as_ref().unwrap().entry_for_profile(0).unwrap();
+        assert!(!entry.session().unwrap().rows[last].checked);
+
+        // Removing a profile keeps the series in step.
+        app.remove_profile(0);
+        let batch = app.batch.as_ref().unwrap();
+        assert_eq!(batch.total, 2);
+        assert_eq!(batch.entries[1].as_ref().unwrap().profile, 1);
+        app.remove_crystal(0);
+        assert!(app.batch.is_none());
     }
 
     /// T4.5: fit Au on `gold_dioptas.xy` from the hand-adjusted cell, leave 511 + 333 out as in
