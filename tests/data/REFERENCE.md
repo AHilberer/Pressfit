@@ -74,7 +74,10 @@ doit retrouver ces valeurs à partir des positions du CSV (test de T4.4), et des
 
 Pistes d'amélioration à proposer dans Pressfit (sans changer le comportement par défaut) :
 pondération par 1/σ² des positions ajustées. Variantes testées sur ces données :
-a = 3.976252 ± 0.000528 Å (1/σ² sur Q). La raie 200 tire la maille vers le haut (a = 3.9817 Å
+a = 3.977111 ± 0.000519 Å avec 1/σ_Q², σ_Q propagé depuis « X Err » (σ_Q = 2σ_d/d³,
+σ_d = d·cot θ·σ_θ), ce qui revient au poids de PDIndexer × 1/σ(2θ)² (test de T4.4).
+*Correction du 2026-12-17 : la valeur 3.976252 ± 0.000528 Å notée auparavant appliquait
+1/σ(2θ)² directement sur Q, sans propagation, ce qui n'est pas cohérent.* La raie 200 tire la maille vers le haut (a = 3.9817 Å
 seule), probablement par contrainte non hydrostatique.
 
 ### Fits de pics de Pressfit comparés à PDIndexer (T4.3)
@@ -95,6 +98,11 @@ poids uniformes). Écart Pressfit − PDIndexer sur les positions :
   ajustée sur `gold_dioptas.xy`), et sa capture montre des pics deux fois plus hauts que le fichier
   (220 : ~6000 contre 2956) : PDIndexer transforme probablement le profil au chargement. Non élucidé ;
   les intensités ne sont pas comparées.
+
+### Chaîne complète Pressfit (T4.4)
+Maille de départ a = 3.977 Å (réglage manuel), fits Pressfit des 9 raies (réglages de PDIndexer),
+puis affinement par défaut (1/sin²2θ) : **a = 3.976359 ± 0.000591 Å, V = 62.8719 ± 0.0280 Å³**,
+soit 0,55 σ sous PDIndexer. L'écart vient des positions des raies faibles ou larges (voir T4.3).
 
 ### Encore à préciser (pour T7.2)
 - Paramètres exacts de Fratanduono21 pour Au dans PDIndexer (forme de l'EOS, V0 ou a0 utilisé) :

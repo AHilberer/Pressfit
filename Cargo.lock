@@ -3045,9 +3045,11 @@ version = "0.1.0"
 dependencies = [
  "approx 0.7.0",
  "moyo",
+ "nalgebra",
  "phasesmith-crystallography",
  "phasesmith-io",
  "pressfit-core",
+ "pressfit-io",
  "serde",
  "thiserror 2.0.21",
  "toml",

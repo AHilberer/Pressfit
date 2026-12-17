@@ -18,6 +18,7 @@ mod crystal;
 mod database;
 mod error;
 mod intensity;
+mod refine;
 mod reflections;
 mod space_group;
 
@@ -29,6 +30,7 @@ pub use crystal::Crystal;
 pub use database::{builtin_crystals, parse_crystal_list};
 pub use error::CrystError;
 pub use intensity::{AtomSite, IntensityCalculator, IntensityOptions};
+pub use refine::{CellRefinement, ObservedLine, RefinedLine, RefinementWeighting, refine_cell};
 pub use reflections::{
     Reflection, ReflectionGenerator, ReflectionLine, ReflectionRange, format_hkl,
 };

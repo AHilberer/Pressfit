@@ -55,6 +55,12 @@ pub enum CrystError {
     /// The crystal database is malformed.
     #[error("crystal database: {0}")]
     Database(String),
+    /// Fewer observed lines than free cell parameters.
+    #[error("{lines} line(s) for {parameters} free cell parameter(s)")]
+    NotEnoughLines { lines: usize, parameters: usize },
+    /// The cell refinement could not be done.
+    #[error("cell refinement: {0}")]
+    Refinement(String),
     /// Unexpected failure inside the symmetry backend.
     #[error("symmetry backend error: {0}")]
     Backend(String),

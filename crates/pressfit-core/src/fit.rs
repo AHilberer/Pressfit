@@ -264,11 +264,20 @@ fn covariance(jacobian: &DMatrix<f64>, fixed: &[bool]) -> DMatrix<f64> {
             scaled.set_column(k, &(jacobian.column(j) / norms[k]));
         }
     }
+    // A column negligible next to the others (a parameter with no effect, up to rounding)
+    // would be blown up by the scaling: mark it undetermined directly.
+    let largest_norm = norms.iter().copied().fold(0.0, f64::max);
+    let negligible: Vec<bool> = norms.iter().map(|&n| n <= 1e-12 * largest_norm).collect();
+    for (k, &flag) in negligible.iter().enumerate() {
+        if flag {
+            scaled.column_mut(k).fill(0.0);
+        }
+    }
     let svd = scaled.svd(false, true);
     let largest = svd.singular_values.max();
     let v_t = svd.v_t.as_ref().expect("V requested");
     let mut inverse = DMatrix::zeros(free.len(), free.len());
-    let mut undetermined = vec![false; free.len()];
+    let mut undetermined = negligible.clone();
     for (i, &sigma) in svd.singular_values.iter().enumerate() {
         let row = v_t.row(i);
         if sigma > SINGULAR_THRESHOLD * largest && largest > 0.0 {
