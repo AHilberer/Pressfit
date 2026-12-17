@@ -28,6 +28,7 @@ const QUIT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Q)
 const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
 const LIBRARY: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::L);
 const IMPORT_CIF: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::I);
+const REMOVE_PROFILE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Backspace);
 
 /// A line of the active crystal being dragged on the plot.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -222,7 +223,7 @@ impl PressfitApp {
                 }
                 self.last_dir = path.parent().map(Path::to_path_buf);
                 prefs::push_recent(&mut self.recent_files, path);
-                let color = PALETTE[self.profiles.len() % PALETTE.len()];
+                let color = self.next_profile_color();
                 self.profiles.push(LoadedProfile {
                     profile,
                     color,
@@ -233,6 +234,66 @@ impl PressfitApp {
             }
             Err(e) => report.errors.push(format!("{}: {e}", file_name(path))),
         }
+    }
+
+    /// First palette colour not used by a loaded profile, so that removing profiles does not
+    /// lead to two profiles of the same colour; cycles once the palette is exhausted.
+    fn next_profile_color(&self) -> egui::Color32 {
+        PALETTE
+            .iter()
+            .copied()
+            .find(|c| self.profiles.iter().all(|e| e.color != *c))
+            .unwrap_or(PALETTE[self.profiles.len() % PALETTE.len()])
+    }
+
+    /// Why profiles cannot be removed right now, if they cannot.
+    fn profile_removal_blocker(&self) -> Option<&'static str> {
+        self.fit_job
+            .is_running()
+            .then_some("Wait for the running fit to finish")
+    }
+
+    /// Removes the profile at `index` from the session, with its peak fits.
+    fn remove_profile(&mut self, index: usize) {
+        if index >= self.profiles.len() {
+            return;
+        }
+        if let Some(reason) = self.profile_removal_blocker() {
+            self.status = Some((StatusKind::Warning, reason.to_owned()));
+            return;
+        }
+        let name = self.profiles.remove(index).profile.name().to_owned();
+        match self.fit_session.as_ref().map(|s| s.profile) {
+            Some(p) if p == index => self.fit_session = None,
+            Some(p) if p > index => {
+                if let Some(session) = &mut self.fit_session {
+                    session.profile -= 1;
+                }
+            }
+            _ => {}
+        }
+        self.selected = match self.selected {
+            Some(s) if s == index => index
+                .checked_sub(1)
+                .or((!self.profiles.is_empty()).then_some(0)),
+            Some(s) if s > index => Some(s - 1),
+            other => other,
+        };
+        self.status = Some((StatusKind::Info, format!("Removed {name}")));
+    }
+
+    /// Removes every profile from the session.
+    fn remove_all_profiles(&mut self) {
+        if let Some(reason) = self.profile_removal_blocker() {
+            self.status = Some((StatusKind::Warning, reason.to_owned()));
+            return;
+        }
+        let count = self.profiles.len();
+        self.profiles.clear();
+        self.selected = None;
+        self.fit_session = None;
+        self.drawn_axis = None;
+        self.status = Some((StatusKind::Info, format!("Removed {count} profile(s)")));
     }
 
     fn report(&mut self, report: LoadReport) {
@@ -832,6 +893,13 @@ impl PressfitApp {
         if ui.input_mut(|i| i.consume_shortcut(&fitting::FIT)) {
             self.start_fit(ui.ctx());
         }
+        // Without this check, Ctrl+Backspace in a text field would also remove the profile.
+        if ui.ctx().memory(|m| m.focused().is_none())
+            && ui.input_mut(|i| i.consume_shortcut(&REMOVE_PROFILE))
+            && let Some(index) = self.selected
+        {
+            self.remove_profile(index);
+        }
         if let Some((request, files)) = self.file_picker.poll() {
             self.handle_file_answer(request, files);
         }
@@ -917,6 +985,27 @@ impl PressfitApp {
                     self.open_dialog(ui.ctx());
                 }
                 self.recent_menu(ui);
+                ui.separator();
+                let can_remove = self.profile_removal_blocker().is_none();
+                let remove = egui::Button::new("Remove Profile")
+                    .shortcut_text(ui.ctx().format_shortcut(&REMOVE_PROFILE));
+                if ui
+                    .add_enabled(can_remove && self.selected.is_some(), remove)
+                    .on_hover_text("Remove the selected profile from the session")
+                    .clicked()
+                    && let Some(index) = self.selected
+                {
+                    self.remove_profile(index);
+                }
+                if ui
+                    .add_enabled(
+                        can_remove && !self.profiles.is_empty(),
+                        egui::Button::new("Remove All Profiles"),
+                    )
+                    .clicked()
+                {
+                    self.remove_all_profiles();
+                }
                 ui.separator();
                 if ui
                     .add(egui::Button::new("Quit").shortcut_text(ui.ctx().format_shortcut(&QUIT)))
@@ -1062,6 +1151,9 @@ impl PressfitApp {
             ui.weak("No profile loaded.");
             ui.weak("File ▸ Open… or drop .xy files on the window.");
         }
+        let can_remove = self.profile_removal_blocker().is_none();
+        let mut remove = None;
+        let mut remove_all = false;
         egui::ScrollArea::vertical()
             .id_salt("profile_list")
             .max_height(half)
@@ -1074,15 +1166,31 @@ impl PressfitApp {
                             ui.allocate_exact_size(egui::vec2(14.0, 4.0), egui::Sense::hover());
                         ui.painter().rect_filled(rect, 1.0, entry.color);
                         let selected = self.selected == Some(i);
-                        if ui
+                        let response = ui
                             .selectable_label(selected, entry.profile.name())
-                            .clicked()
-                        {
+                            .on_hover_text("Click: select. Right-click: remove.");
+                        if response.clicked() {
                             self.selected = Some(i);
                         }
+                        response.context_menu(|ui| {
+                            ui.add_enabled_ui(can_remove, |ui| {
+                                if ui.button("Remove").clicked() {
+                                    remove = Some(i);
+                                }
+                                if ui.button("Remove All").clicked() {
+                                    remove_all = true;
+                                }
+                            });
+                        });
                     });
                 }
             });
+        if let Some(i) = remove {
+            self.remove_profile(i);
+        }
+        if remove_all {
+            self.remove_all_profiles();
+        }
         ui.add_space(8.0);
         self.crystals_list(ui);
     }
@@ -1562,6 +1670,35 @@ mod tests {
     }
 
     #[test]
+    fn removing_profiles() {
+        let mut app = PressfitApp::new(&egui::Context::default());
+        app.load_files(&[
+            corpus("gold_dioptas.xy"),
+            corpus("gold_pyFAI.xy"),
+            corpus("gold_pyFAI_d.xy"),
+        ]);
+        assert_eq!(app.profiles.len(), 3);
+        let colors: Vec<_> = app.profiles.iter().map(|e| e.color).collect();
+        // Removing the selected (last) profile selects the previous one.
+        app.remove_profile(2);
+        assert_eq!((app.profiles.len(), app.selected), (2, Some(1)));
+        // Removing a profile before the selected one keeps the same profile selected.
+        app.remove_profile(0);
+        assert_eq!((app.profiles.len(), app.selected), (1, Some(0)));
+        assert_eq!(app.profiles[0].color, colors[1]);
+        run_frames(&mut app);
+        // A new profile takes a free colour, not the one still in use.
+        app.load_files(&[corpus("gold_dioptas.xy")]);
+        assert_eq!(app.profiles[1].color, colors[0]);
+        app.remove_profile(5);
+        assert_eq!(app.profiles.len(), 2);
+        app.remove_all_profiles();
+        assert!(app.profiles.is_empty());
+        assert_eq!(app.selected, None);
+        run_frames(&mut app);
+    }
+
+    #[test]
     fn profiles_without_wavelength_are_reported_on_other_axes() {
         let mut app = PressfitApp::new(&egui::Context::default());
         app.load_files(&[corpus("gold_dioptas.xy")]);
@@ -1937,6 +2074,9 @@ mod tests {
             .unwrap();
         app.start_fit(&ctx);
         assert!(app.show_fit_panel && app.fit_job.is_running());
+        // Profiles cannot be removed while a fit holds an index into the list.
+        app.remove_profile(0);
+        assert_eq!(app.profiles.len(), 1);
         wait_for_fit(&mut app);
         let session = app.fit_session.as_ref().unwrap();
         assert_eq!(session.rows.len(), 10);
@@ -1980,6 +2120,15 @@ mod tests {
             app.plot.log_scale = log_scale;
             run_frames(&mut app);
         }
+
+        // Fits of a profile go with it; those of another profile stay, re-indexed.
+        app.load_files(&[corpus("gold_pyFAI.xy")]);
+        app.remove_profile(1);
+        assert_eq!(app.fit_session.as_ref().unwrap().profile, 0);
+        app.load_files(&[corpus("gold_pyFAI.xy")]);
+        app.remove_profile(0);
+        assert!(app.fit_session.is_none());
+        run_frames(&mut app);
     }
 
     #[test]
