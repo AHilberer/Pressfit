@@ -373,7 +373,8 @@ pub fn show_plot(
 
     let mut outcome = PlotOutcome::default();
     let mut lines = Vec::new();
-    // A profile with fitted curves stands out: drawn thicker, the others faded.
+    // A profile with fitted curves stands out: drawn thicker, the others faded except the
+    // selected one.
     let focus = visible
         .iter()
         .any(|e| e.fit.is_some_and(|curves| !curves.is_empty()));
@@ -388,10 +389,12 @@ pub fn show_plot(
                     }
                 }
                 let fitted = entry.fit.is_some_and(|curves| !curves.is_empty());
-                let (color, width) = match (focus, fitted) {
-                    (true, true) => (entry.color, 2.2),
-                    (true, false) => (entry.color.gamma_multiply(DIMMED), 1.0),
-                    (false, _) => (entry.color, if entry.selected { 2.0 } else { 1.2 }),
+                // The selected profile stays bright too, to compare it with the fitted one.
+                let (color, width) = match (focus, fitted, entry.selected) {
+                    (true, true, _) => (entry.color, 2.2),
+                    (true, false, true) => (entry.color, 2.0),
+                    (true, false, false) => (entry.color.gamma_multiply(DIMMED), 1.0),
+                    (false, _, selected) => (entry.color, if selected { 2.0 } else { 1.2 }),
                 };
                 lines.push(
                     Line::new(entry.profile.name(), PlotPoints::new(points))
