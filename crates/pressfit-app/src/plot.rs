@@ -1,12 +1,24 @@
-//! Profile plot: several profiles with vertical offset, linear or log intensity, on 2θ, d or q.
+//! Profile plot: several profiles with vertical offset, linear or log intensity, on 2θ, d or q,
+//! and the lines of the session crystals as bars along the bottom edge.
 //!
 //! The data preparation ([`series_points`], [`cursor_readout`]) is pure and unit-tested; the
 //! drawing itself is a thin layer over `egui_plot`.
 
 use eframe::egui::{self, Color32};
-use egui_plot::{Line, Plot, PlotBounds, PlotPoints};
+use egui_plot::{Line, Plot, PlotBounds, PlotPoints, PlotTransform};
 use pressfit_core::axis::convert;
 use pressfit_core::{Axis, AxisError, Profile};
+
+use crate::crystals::CrystalLine;
+
+/// Height of a 100 % line bar, as a fraction of the plot height.
+const BAR_HEIGHT: f32 = 0.22;
+/// Smallest bar height relative to a 100 % bar, so that weak lines stay visible.
+const BAR_MIN: f32 = 0.06;
+/// Bar height for crystals without atoms (no intensities), relative to a 100 % bar.
+const BAR_UNKNOWN: f32 = 0.5;
+/// How close (screen points) the pointer must be to a bar to hover or grab it.
+const GRAB_DISTANCE: f32 = 5.0;
 
 /// Categorical colours assigned to profiles in loading order, readable on light and dark
 /// backgrounds.
@@ -112,6 +124,38 @@ pub fn cursor_readout(value: f64, axis: Axis, wavelength: Option<f64>) -> Readou
     }
 }
 
+/// The lines of one crystal, as the plot needs them.
+pub struct CrystalOverlay<'a> {
+    /// Index of the crystal in the session list.
+    pub index: usize,
+    pub name: &'a str,
+    pub color: Color32,
+    /// The active crystal is drawn on top, thicker, and its lines can be dragged.
+    pub active: bool,
+    pub lines: &'a [CrystalLine],
+}
+
+/// A crystal line under the pointer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LineHit {
+    /// Index of the crystal in the session list.
+    pub crystal: usize,
+    /// Index of the line in the crystal's line list.
+    pub line: usize,
+    pub active: bool,
+}
+
+/// Dragging a line of the active crystal.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LineDragEvent {
+    Start(LineHit),
+    /// The pointer is at this d-spacing (Å).
+    Move {
+        target_d: f64,
+    },
+    Stop,
+}
+
 /// What happened while drawing, for the caller to report.
 #[derive(Debug, Default)]
 pub struct PlotOutcome {
@@ -123,6 +167,10 @@ pub struct PlotOutcome {
     pub skipped: Vec<(String, AxisError)>,
     /// The user asked for the full view (right double-click): re-fit at the next frame.
     pub reset_requested: bool,
+    /// Crystal line under the pointer.
+    pub hovered_line: Option<LineHit>,
+    /// Line drag gesture of this frame.
+    pub line_drag: Option<LineDragEvent>,
 }
 
 /// Margin around the data in the widest view, as a fraction of the data range (same as the
@@ -194,14 +242,28 @@ pub fn view_action(
     }
 }
 
-/// Draws the plot filling `ui`. `reset` re-fits the view to the data (e.g. after an axis
-/// change).
+/// Inputs of [`show_plot`] besides the profiles.
+pub struct PlotContext<'a> {
+    pub settings: &'a PlotSettings,
+    /// Crystals whose lines are drawn (visible ones only).
+    pub overlays: &'a [CrystalOverlay<'a>],
+    /// Wavelength used to place the crystal lines on the 2θ axis.
+    pub wavelength: Option<f64>,
+    /// Re-fit the view to the data (e.g. after an axis change).
+    pub reset: bool,
+    /// The left button grabs lines instead of drawing a zoom rectangle: the pointer was over a
+    /// line of the active crystal at the previous frame, or a line is being dragged.
+    pub line_mode: bool,
+}
+
+/// Draws the plot filling `ui`.
 pub fn show_plot(
     ui: &mut egui::Ui,
     entries: &[PlotEntry<'_>],
-    settings: &PlotSettings,
-    reset: bool,
+    context: &PlotContext<'_>,
 ) -> PlotOutcome {
+    let settings = context.settings;
+    let reset = context.reset;
     let visible: Vec<&PlotEntry<'_>> = entries.iter().filter(|e| e.visible).collect();
     let max_intensity = visible
         .iter()
@@ -243,7 +305,12 @@ pub fn show_plot(
         .label_formatter(move |hover| hover_label(hover, log_scale))
         // Dioptas-like mouse: left drag = zoom rectangle, middle drag = pan; the wheel and the
         // right button are handled below.
-        .boxed_zoom_pointer_button(egui::PointerButton::Primary)
+        .boxed_zoom_pointer_button(if context.line_mode {
+            // No zoom rectangle while a line is grabbed (Extra2 is never used for that).
+            egui::PointerButton::Extra2
+        } else {
+            egui::PointerButton::Primary
+        })
         .pan_pointer_button(egui::PointerButton::Middle)
         .allow_scroll(false)
         .allow_zoom(false)
@@ -305,6 +372,9 @@ pub fn show_plot(
     });
     let (pointer, reset_requested) = response.inner;
     outcome.reset_requested = reset_requested;
+    let bars = crystal_bars(context, &response.transform, &mut outcome.skipped);
+    draw_bars(ui, &response.transform, &bars);
+    line_interaction(ui, &response, context, &bars, &mut outcome);
     if response.response.hovered()
         && let Some(point) = pointer
     {
@@ -316,6 +386,183 @@ pub fn show_plot(
         });
     }
     outcome
+}
+
+/// One bar on screen.
+struct Bar {
+    hit: LineHit,
+    x: f32,
+    top: f32,
+    color: Color32,
+    width: f32,
+    label: String,
+}
+
+/// Bar height (fraction of a 100 % bar) for a relative intensity.
+fn bar_fraction(intensity: Option<f64>) -> f32 {
+    match intensity {
+        Some(value) => BAR_MIN + (1.0 - BAR_MIN) * (value / 100.0).clamp(0.0, 1.0) as f32,
+        None => BAR_UNKNOWN,
+    }
+}
+
+/// Screen bars of the visible crystals inside the plot frame, inactive crystals first.
+fn crystal_bars(
+    context: &PlotContext<'_>,
+    transform: &PlotTransform,
+    skipped: &mut Vec<(String, AxisError)>,
+) -> Vec<Bar> {
+    let frame = *transform.frame();
+    let mut bars = Vec::new();
+    let mut overlays: Vec<&CrystalOverlay<'_>> = context.overlays.iter().collect();
+    overlays.sort_by_key(|overlay| overlay.active);
+    for overlay in overlays {
+        for (index, line) in overlay.lines.iter().enumerate() {
+            let position = match convert(
+                line.d_spacing,
+                Axis::DSpacing,
+                context.settings.axis,
+                context.wavelength,
+            ) {
+                Ok(position) => position,
+                Err(AxisError::Unreachable { .. }) => continue,
+                Err(error) => {
+                    skipped.push((overlay.name.to_owned(), error));
+                    break;
+                }
+            };
+            let x = transform.position_from_point_x(position);
+            if x < frame.left() || x > frame.right() {
+                continue;
+            }
+            let height = frame.height() * BAR_HEIGHT * bar_fraction(line.intensity);
+            let intensity = line
+                .intensity
+                .map_or_else(String::new, |value| format!("  I {value:.0}"));
+            bars.push(Bar {
+                hit: LineHit {
+                    crystal: overlay.index,
+                    line: index,
+                    active: overlay.active,
+                },
+                x,
+                top: frame.bottom() - height,
+                color: if overlay.active {
+                    overlay.color
+                } else {
+                    overlay.color.gamma_multiply(0.7)
+                },
+                width: if overlay.active { 2.0 } else { 1.2 },
+                label: format!(
+                    "{} {}\nd {:.5} Å{intensity}",
+                    overlay.name, line.label, line.d_spacing
+                ),
+            });
+        }
+    }
+    bars
+}
+
+fn draw_bars(ui: &egui::Ui, transform: &PlotTransform, bars: &[Bar]) {
+    let frame = *transform.frame();
+    let painter = ui.painter_at(frame);
+    for bar in bars {
+        painter.line_segment(
+            [
+                egui::pos2(bar.x, frame.bottom()),
+                egui::pos2(bar.x, bar.top),
+            ],
+            egui::Stroke::new(bar.width, bar.color),
+        );
+    }
+}
+
+/// The bar under `pointer`, active crystal first; `None` if no bar is within reach.
+fn bar_at(bars: &[Bar], pointer: egui::Pos2, frame: egui::Rect) -> Option<&Bar> {
+    if !frame.contains(pointer) {
+        return None;
+    }
+    let distance = |bar: &Bar| (bar.x - pointer.x).abs();
+    let reachable =
+        |bar: &&Bar| distance(bar) <= GRAB_DISTANCE && pointer.y >= bar.top - GRAB_DISTANCE;
+    let nearest = |active: bool| {
+        bars.iter()
+            .filter(|bar| bar.hit.active == active)
+            .filter(reachable)
+            .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+    };
+    nearest(true).or_else(|| nearest(false))
+}
+
+/// Hover label, cursor shape and dragging of the active crystal's lines.
+fn line_interaction(
+    ui: &egui::Ui,
+    response: &egui_plot::PlotResponse<(Option<egui_plot::PlotPoint>, bool)>,
+    context: &PlotContext<'_>,
+    bars: &[Bar],
+    outcome: &mut PlotOutcome,
+) {
+    let frame = *response.transform.frame();
+    let plot = &response.response;
+    let pointer = ui.input(|i| i.pointer.hover_pos());
+    let hovered = pointer.and_then(|p| bar_at(bars, p, frame));
+    let to_d = |x: f32| {
+        let position = response
+            .transform
+            .value_from_position(egui::pos2(x, frame.center().y))
+            .x;
+        convert(
+            position,
+            context.settings.axis,
+            Axis::DSpacing,
+            context.wavelength,
+        )
+        .ok()
+    };
+
+    if context.line_mode && plot.drag_started_by(egui::PointerButton::Primary) {
+        let origin = ui.input(|i| i.pointer.press_origin());
+        if let Some(bar) = origin
+            .and_then(|p| bar_at(bars, p, frame))
+            .filter(|b| b.hit.active)
+        {
+            outcome.line_drag = Some(LineDragEvent::Start(bar.hit.clone()));
+        }
+    } else if plot.dragged_by(egui::PointerButton::Primary) && context.line_mode {
+        if let Some(target_d) = pointer.and_then(|p| to_d(p.x)) {
+            outcome.line_drag = Some(LineDragEvent::Move { target_d });
+        }
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    } else if plot.drag_stopped() && context.line_mode {
+        outcome.line_drag = Some(LineDragEvent::Stop);
+    }
+
+    if let Some(bar) = hovered {
+        if bar.hit.active && !plot.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
+        let painter = ui.painter_at(frame);
+        painter.line_segment(
+            [
+                egui::pos2(bar.x, frame.bottom()),
+                egui::pos2(bar.x, bar.top),
+            ],
+            egui::Stroke::new(bar.width + 2.0, bar.color),
+        );
+        let galley = painter.layout_no_wrap(
+            bar.label.clone(),
+            egui::FontId::proportional(12.0),
+            ui.visuals().text_color(),
+        );
+        let mut position = egui::pos2(bar.x + 8.0, bar.top - galley.size().y - 4.0);
+        if position.x + galley.size().x > frame.right() {
+            position.x = bar.x - 8.0 - galley.size().x;
+        }
+        let rect = egui::Rect::from_min_size(position, galley.size()).expand(3.0);
+        painter.rect_filled(rect, 3.0, ui.visuals().extreme_bg_color.gamma_multiply(0.9));
+        painter.galley(position, galley, ui.visuals().text_color());
+        outcome.hovered_line = Some(bar.hit.clone());
+    }
 }
 
 fn hover_label(hover: &egui_plot::HoverPosition<'_>, log_scale: bool) -> Option<String> {

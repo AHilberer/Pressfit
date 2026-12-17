@@ -3022,6 +3022,7 @@ dependencies = [
  "egui_system_font_provider",
  "image",
  "pressfit-core",
+ "pressfit-cryst",
  "pressfit-io",
  "rfd",
  "serde",

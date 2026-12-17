@@ -13,6 +13,7 @@ repository = "https://github.com/AHilberer/Pressfit"
 [workspace.dependencies]
 pressfit-core = { path = "crates/pressfit-core" }
 pressfit-io = { path = "crates/pressfit-io" }
+pressfit-cryst = { path = "crates/pressfit-cryst" }
 # PhaseSmith is young (0.x): exact pins, upgrade deliberately (PLAN.md decision 5).
 phasesmith-crystallography = "=0.9.0"
 phasesmith-io = "=0.9.0"

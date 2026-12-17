@@ -120,6 +120,19 @@ impl UnitCell {
         self.parameters[5]
     }
 
+    /// Same cell with every length multiplied by `factor` (angles kept): an isotropic
+    /// dilatation, which multiplies every d-spacing by `factor` and the volume by `factor`³.
+    ///
+    /// # Errors
+    /// [`CrystError::InvalidCell`] unless `factor` is positive and finite.
+    pub fn scaled(&self, factor: f64) -> Result<Self, CrystError> {
+        let mut parameters = self.parameters;
+        for length in &mut parameters[..3] {
+            *length *= factor;
+        }
+        Self::from_parameters(parameters)
+    }
+
     /// Cell volume (Å³).
     #[must_use]
     pub fn volume(&self) -> f64 {
@@ -273,6 +286,24 @@ mod tests {
         assert_relative_eq!(cell.volume(), expected, max_relative = 1e-12);
         assert_eq!(cell.parameters(), [a, b, c, alpha, beta, gamma]);
         assert_eq!(cell.get(CellParameter::Gamma), gamma);
+    }
+
+    #[test]
+    fn isotropic_scaling() {
+        let cell = UnitCell::new(5.1, 6.2, 7.3, 90.0, 103.5, 90.0).unwrap();
+        let scaled = cell.scaled(0.98).unwrap();
+        assert_relative_eq!(
+            scaled.volume(),
+            cell.volume() * 0.98f64.powi(3),
+            max_relative = 1e-12
+        );
+        assert_relative_eq!(
+            scaled.d_spacing([1, 2, -3]).unwrap(),
+            0.98 * cell.d_spacing([1, 2, -3]).unwrap(),
+            max_relative = 1e-12
+        );
+        assert_eq!(scaled.beta(), 103.5);
+        assert!(cell.scaled(0.0).is_err());
     }
 
     #[test]

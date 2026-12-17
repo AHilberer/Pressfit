@@ -10,6 +10,7 @@
 //!
 //! Units: lengths in Å, angles in degrees, volumes in Å³.
 
+mod adjust;
 mod cell;
 mod cif;
 mod constraints;
@@ -20,6 +21,7 @@ mod intensity;
 mod reflections;
 mod space_group;
 
+pub use adjust::{fit_parameter_to_d, scale_to_d};
 pub use cell::{Hkl, UnitCell};
 pub use cif::{CifImport, parse_cif, read_cif, write_cif};
 pub use constraints::{CellConstraints, CellParameter, ParameterRule};

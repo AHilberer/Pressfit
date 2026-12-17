@@ -1,4 +1,5 @@
-//! Main window: menu and toolbar, profile list, plot area, inspector and status bar.
+//! Main window: menu and toolbar, profile and crystal lists, plot area, inspector and status
+//! bar.
 //!
 //! The window only holds interface state and calls the library crates; no science lives here.
 
@@ -6,15 +7,33 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Align, Key, KeyboardShortcut, Layout, Modifiers, RichText};
+use pressfit_core::axis::convert;
 use pressfit_core::{Axis, Profile};
+use pressfit_cryst::{CellParameter, Crystal, Hkl, IntensityOptions};
 
+use crate::crystals::{
+    self, COARSE_FACTOR, CRYSTAL_PALETTE, FINE_STEP, LibraryAction, LibraryWindow, SessionCrystal,
+    StructureEditor,
+};
 use crate::loading::WavelengthUnit;
-use crate::loading::{self, DialogAction, FilePicker, MissingInfoDialog, PendingFile};
-use crate::plot::{self, PALETTE, PlotEntry, PlotSettings, Readout};
+use crate::loading::{self, DialogAction, FilePicker, FileRequest, MissingInfoDialog, PendingFile};
+use crate::plot::{
+    self, CrystalOverlay, LineDragEvent, LineHit, PALETTE, PlotContext, PlotEntry, PlotSettings,
+    Readout,
+};
 use crate::prefs::{self, Preferences};
 
 const QUIT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Q);
 const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
+const LIBRARY: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::L);
+const IMPORT_CIF: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::I);
+
+/// A line of the active crystal being dragged on the plot.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct LineDrag {
+    crystal: usize,
+    hkl: Hkl,
+}
 
 /// Severity of the message shown in the status bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +80,21 @@ pub struct PressfitApp {
     last_dir: Option<PathBuf>,
     /// Most recently loaded files, most recent first.
     recent_files: Vec<PathBuf>,
+    /// Crystals of the session (the working list, distinct from the library).
+    crystals: Vec<SessionCrystal>,
+    /// The crystal that is adjusted (and, later, fitted).
+    active_crystal: Option<usize>,
+    /// Built-in crystals.
+    library: Vec<Crystal>,
+    library_window: LibraryWindow,
+    structure_editor: StructureEditor,
+    intensity_options: IntensityOptions,
+    line_drag: Option<LineDrag>,
+    /// Crystal line under the pointer at the previous frame.
+    hovered_line: Option<LineHit>,
+    /// The left button went down over a line of the active crystal and is still held: the
+    /// gesture grabs the line even if the pointer leaves it before the drag is recognised.
+    pressed_on_line: bool,
 }
 
 impl PressfitApp {
@@ -85,6 +119,15 @@ impl PressfitApp {
             missing_info: MissingInfoDialog::default(),
             last_dir: None,
             recent_files: Vec::new(),
+            crystals: Vec::new(),
+            active_crystal: None,
+            library: pressfit_cryst::builtin_crystals().unwrap_or_default(),
+            library_window: LibraryWindow::default(),
+            structure_editor: StructureEditor::default(),
+            intensity_options: IntensityOptions::default(),
+            line_drag: None,
+            hovered_line: None,
+            pressed_on_line: false,
         }
     }
 
@@ -204,6 +247,203 @@ impl PressfitApp {
         }
     }
 
+    /// Adds a crystal to the session and makes it active.
+    fn add_crystal(&mut self, crystal: Crystal) -> Result<(), pressfit_cryst::CrystError> {
+        let color = CRYSTAL_PALETTE[self.crystals.len() % CRYSTAL_PALETTE.len()];
+        let session = SessionCrystal::new(crystal, color)?;
+        self.crystals.push(session);
+        self.set_active_crystal(Some(self.crystals.len() - 1));
+        Ok(())
+    }
+
+    fn set_active_crystal(&mut self, index: Option<usize>) {
+        self.active_crystal = index.filter(|&i| i < self.crystals.len());
+        self.line_drag = None;
+    }
+
+    fn active_mut(&mut self) -> Option<&mut SessionCrystal> {
+        self.active_crystal.and_then(|i| self.crystals.get_mut(i))
+    }
+
+    fn remove_crystal(&mut self, index: usize) {
+        if index >= self.crystals.len() {
+            return;
+        }
+        self.crystals.remove(index);
+        let active = match self.active_crystal {
+            Some(a) if a == index => index
+                .checked_sub(1)
+                .or((!self.crystals.is_empty()).then_some(0)),
+            Some(a) if a > index => Some(a - 1),
+            other => other,
+        };
+        self.structure_editor.open = false;
+        self.set_active_crystal(active);
+    }
+
+    /// Imports CIF files as session crystals; problems go to the status bar.
+    pub fn import_cifs(&mut self, paths: &[PathBuf]) {
+        if paths.is_empty() {
+            return;
+        }
+        let mut report = LoadReport::default();
+        let mut added = 0;
+        for path in paths {
+            let result = pressfit_cryst::read_cif(path, None).and_then(|import| {
+                report.warnings.extend(
+                    import
+                        .warnings
+                        .iter()
+                        .map(|w| format!("{}: {w}", file_name(path))),
+                );
+                if import.blocks.len() > 1 {
+                    report.warnings.push(format!(
+                        "{}: {} data blocks, \"{}\" read",
+                        file_name(path),
+                        import.blocks.len(),
+                        import.block
+                    ));
+                }
+                self.add_crystal(import.crystal)
+            });
+            match result {
+                Ok(()) => {
+                    added += 1;
+                    self.last_dir = path.parent().map(Path::to_path_buf);
+                }
+                Err(e) => report.errors.push(format!("{}: {e}", file_name(path))),
+            }
+        }
+        let mut parts = Vec::new();
+        if added > 0 {
+            parts.push(format!("Imported {added} crystal(s)"));
+        }
+        parts.extend(report.errors.iter().cloned());
+        parts.extend(report.warnings.iter().cloned());
+        let kind = if !report.errors.is_empty() {
+            StatusKind::Error
+        } else if !report.warnings.is_empty() {
+            StatusKind::Warning
+        } else {
+            StatusKind::Info
+        };
+        self.status = Some((kind, parts.join("  ·  ")));
+    }
+
+    fn export_cif(&mut self, index: usize, path: &Path) {
+        let Some(session) = self.crystals.get(index) else {
+            return;
+        };
+        let text = pressfit_cryst::write_cif(&session.crystal);
+        self.status = Some(match std::fs::write(path, text) {
+            Ok(()) => (StatusKind::Info, format!("Saved {}", path.display())),
+            Err(e) => (StatusKind::Error, format!("{}: {e}", path.display())),
+        });
+    }
+
+    fn request_export(&mut self, ctx: &egui::Context, index: usize) {
+        if let Some(session) = self.crystals.get(index) {
+            let stem: String = session
+                .crystal
+                .name
+                .chars()
+                .map(|c| {
+                    if c.is_alphanumeric() || c == '-' {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect();
+            self.file_picker.open(
+                ctx,
+                self.last_dir.clone(),
+                FileRequest::SaveCif {
+                    crystal: index,
+                    file_name: format!("{stem}.cif"),
+                },
+            );
+        }
+    }
+
+    /// Moves the lines of the active crystal by one keyboard step to the right (`direction` =
+    /// 1) or left (−1) on the current axis: an isotropic dilatation.
+    fn nudge_active(&mut self, direction: f64, coarse: bool) {
+        let step = FINE_STEP * if coarse { COARSE_FACTOR } else { 1.0 };
+        // To the right is a smaller d on the 2θ and q axes, a larger d on the d axis.
+        let sign = if self.plot.axis == Axis::DSpacing {
+            1.0
+        } else {
+            -1.0
+        };
+        let factor = 1.0 + sign * direction * step;
+        if let Some(active) = self.active_mut()
+            && let Ok(cell) = active.crystal.cell().scaled(factor)
+        {
+            let _ = active.set_cell(cell);
+        }
+    }
+
+    /// Applies a line drag gesture from the plot.
+    fn handle_line_drag(&mut self, event: LineDragEvent, shift: bool) {
+        match event {
+            LineDragEvent::Start(hit) => {
+                if hit.active
+                    && let Some(line) = self
+                        .crystals
+                        .get(hit.crystal)
+                        .and_then(|c| c.cached_lines().get(hit.line))
+                {
+                    self.line_drag = Some(LineDrag {
+                        crystal: hit.crystal,
+                        hkl: line.hkl,
+                    });
+                }
+            }
+            LineDragEvent::Move { target_d } => {
+                let Some(drag) = self.line_drag else {
+                    return;
+                };
+                let Some(session) = self.crystals.get_mut(drag.crystal) else {
+                    return;
+                };
+                let parameter = session.drag_parameter;
+                let cell = session.crystal.cell();
+                let result = match parameter.filter(|_| shift) {
+                    Some(parameter) => pressfit_cryst::fit_parameter_to_d(
+                        session.crystal.group().constraints(),
+                        cell,
+                        drag.hkl,
+                        parameter,
+                        target_d,
+                    ),
+                    None => pressfit_cryst::scale_to_d(cell, drag.hkl, target_d),
+                };
+                match result.and_then(|cell| session.set_cell(cell)) {
+                    Ok(()) => {}
+                    Err(e) => self.status = Some((StatusKind::Warning, e.to_string())),
+                }
+            }
+            LineDragEvent::Stop => self.line_drag = None,
+        }
+    }
+
+    /// d-spacing range (Å) covered by the visible profiles, where crystal lines are listed.
+    fn visible_d_range(&self) -> Option<(f64, f64)> {
+        let mut range: Option<(f64, f64)> = None;
+        for entry in self.profiles.iter().filter(|e| e.visible) {
+            let profile = &entry.profile;
+            let (first, last) = profile.x_range();
+            let to_d = |x| convert(x, profile.axis(), Axis::DSpacing, profile.wavelength()).ok();
+            if let (Some(a), Some(b)) = (to_d(first), to_d(last)) {
+                let (low, high) = (a.min(b), a.max(b));
+                range = Some(range.map_or((low, high), |(l, h)| (l.min(low), h.max(high))));
+            }
+        }
+        // Points near 2θ = 0 give huge d; no crystal line is useful beyond 50 Å.
+        range.map(|(low, high)| (low, high.min(50.0)))
+    }
+
     /// Applies the decision taken in the "missing information" dialog.
     fn handle_dialog(&mut self, action: DialogAction) {
         let mut report = LoadReport::default();
@@ -230,7 +470,58 @@ impl PressfitApp {
 
     /// Opens the native file dialog (on a background thread).
     fn open_dialog(&mut self, ctx: &egui::Context) {
-        self.file_picker.open(ctx, self.last_dir.clone());
+        self.file_picker
+            .open(ctx, self.last_dir.clone(), FileRequest::OpenProfiles);
+    }
+
+    fn open_cif_dialog(&mut self, ctx: &egui::Context) {
+        self.file_picker
+            .open(ctx, self.last_dir.clone(), FileRequest::OpenCif);
+    }
+
+    fn handle_file_answer(&mut self, request: FileRequest, files: Vec<PathBuf>) {
+        match request {
+            FileRequest::OpenProfiles => self.load_files(&files),
+            FileRequest::OpenCif => self.import_cifs(&files),
+            FileRequest::SaveCif { crystal, .. } => {
+                if let Some(path) = files.first() {
+                    self.export_cif(crystal, path);
+                }
+            }
+        }
+    }
+
+    /// Keys acting on the crystals when no text field has the focus: ↑/↓ change the active
+    /// crystal, ←/→ move its lines (Shift: ×10).
+    fn crystal_keys(&mut self, ui: &egui::Ui) {
+        if ui.ctx().memory(|m| m.focused().is_some()) || self.crystals.is_empty() {
+            return;
+        }
+        let (up, down, left, right, shift) = ui.input(|i| {
+            (
+                i.key_pressed(Key::ArrowUp),
+                i.key_pressed(Key::ArrowDown),
+                i.key_pressed(Key::ArrowLeft),
+                i.key_pressed(Key::ArrowRight),
+                i.modifiers.shift,
+            )
+        });
+        let count = self.crystals.len();
+        if up || down {
+            let current = self.active_crystal.unwrap_or(0);
+            let next = if up {
+                (current + count - 1) % count
+            } else {
+                (current + 1) % count
+            };
+            self.set_active_crystal(Some(next));
+        }
+        if left {
+            self.nudge_active(-1.0, shift);
+        }
+        if right {
+            self.nudge_active(1.0, shift);
+        }
     }
 
     fn selected_profile(&self) -> Option<&Profile> {
@@ -255,8 +546,14 @@ impl PressfitApp {
         if ui.input_mut(|i| i.consume_shortcut(&OPEN)) {
             self.open_dialog(ui.ctx());
         }
-        if let Some(files) = self.file_picker.poll() {
-            self.load_files(&files);
+        if ui.input_mut(|i| i.consume_shortcut(&IMPORT_CIF)) {
+            self.open_cif_dialog(ui.ctx());
+        }
+        if ui.input_mut(|i| i.consume_shortcut(&LIBRARY)) {
+            self.library_window.show_window();
+        }
+        if let Some((request, files)) = self.file_picker.poll() {
+            self.handle_file_answer(request, files);
         }
         let dropped: Vec<PathBuf> = ui.input(|i| {
             i.raw
@@ -265,7 +562,11 @@ impl PressfitApp {
                 .map(|f| f.path().to_path_buf())
                 .collect()
         });
-        self.load_files(&dropped);
+        let (cifs, profiles): (Vec<PathBuf>, Vec<PathBuf>) =
+            dropped.into_iter().partition(|path| is_cif(path));
+        self.load_files(&profiles);
+        self.import_cifs(&cifs);
+        self.crystal_keys(ui);
 
         egui::Panel::top("menu_bar").show(ui, |ui| self.menu_bar(ui));
         egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
@@ -289,6 +590,31 @@ impl PressfitApp {
         if let Some(action) = self.missing_info.show(ui.ctx(), &self.pending) {
             self.handle_dialog(action);
         }
+        match self.library_window.show(ui.ctx(), &self.library) {
+            Some(LibraryAction::Add(index)) => {
+                if let Some(crystal) = self.library.get(index).cloned()
+                    && let Err(e) = self.add_crystal(crystal)
+                {
+                    self.status = Some((StatusKind::Error, e.to_string()));
+                }
+            }
+            Some(LibraryAction::New) => {
+                if self.add_crystal(crystals::new_crystal()).is_ok()
+                    && let Some(index) = self.active_crystal
+                {
+                    self.structure_editor
+                        .open_for(index, &self.crystals[index].crystal);
+                }
+            }
+            None => {}
+        }
+        if let Some(index) = self.active_crystal
+            && let Some(session) = self.crystals.get_mut(index)
+        {
+            self.structure_editor.show(ui.ctx(), index, session);
+        } else {
+            self.structure_editor.open = false;
+        }
         drop_overlay(ui.ctx());
     }
 
@@ -309,6 +635,7 @@ impl PressfitApp {
                     ui.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
+            ui.menu_button("Crystals", |ui| self.crystals_menu(ui));
             ui.menu_button("View", |ui| {
                 ui.checkbox(&mut self.show_profiles, "Profiles panel");
                 ui.checkbox(&mut self.show_inspector, "Inspector panel");
@@ -321,6 +648,58 @@ impl PressfitApp {
                 ui.label("Peak fitting and cell refinement for synchrotron X-ray diffraction.");
             });
         });
+    }
+
+    fn crystals_menu(&mut self, ui: &mut egui::Ui) {
+        let shortcut = |ui: &egui::Ui, s: &KeyboardShortcut| ui.ctx().format_shortcut(s);
+        if ui
+            .add(egui::Button::new("Add from library…").shortcut_text(shortcut(ui, &LIBRARY)))
+            .clicked()
+        {
+            self.library_window.show_window();
+        }
+        let import = egui::Button::new("Import CIF…").shortcut_text(shortcut(ui, &IMPORT_CIF));
+        if ui
+            .add_enabled(!self.file_picker.is_open(), import)
+            .clicked()
+        {
+            self.open_cif_dialog(ui.ctx());
+        }
+        if ui.button("New crystal").clicked() {
+            self.library_window.open = false;
+            if self.add_crystal(crystals::new_crystal()).is_ok()
+                && let Some(index) = self.active_crystal
+            {
+                self.structure_editor
+                    .open_for(index, &self.crystals[index].crystal);
+            }
+        }
+        ui.separator();
+        let active = self.active_crystal;
+        ui.add_enabled_ui(active.is_some(), |ui| {
+            if ui.button("Edit structure…").clicked()
+                && let Some(index) = active
+            {
+                self.structure_editor
+                    .open_for(index, &self.crystals[index].crystal);
+            }
+            if ui.button("Export CIF…").clicked()
+                && let Some(index) = active
+            {
+                self.request_export(ui.ctx(), index);
+            }
+            if ui.button("Remove").clicked()
+                && let Some(index) = active
+            {
+                self.remove_crystal(index);
+            }
+        });
+        ui.separator();
+        ui.checkbox(
+            &mut self.intensity_options.polarisation,
+            "Polarisation factor in intensities",
+        )
+        .on_hover_text("(1 + cos²2θ)/2; usually already corrected by pyFAI or Dioptas");
     }
 
     fn recent_menu(&mut self, ui: &mut egui::Ui) {
@@ -385,36 +764,237 @@ impl PressfitApp {
     }
 
     fn profiles_panel(&mut self, ui: &mut egui::Ui) {
+        let half = ui.available_height() * 0.45;
         ui.heading("Profiles");
         ui.separator();
         if self.profiles.is_empty() {
             ui.weak("No profile loaded.");
             ui.weak("File ▸ Open… or drop .xy files on the window.");
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("profile_list")
+            .max_height(half)
+            .show(ui, |ui| {
+                for (i, entry) in self.profiles.iter_mut().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut entry.visible, "")
+                            .on_hover_text("Show on the plot");
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(14.0, 4.0), egui::Sense::hover());
+                        ui.painter().rect_filled(rect, 1.0, entry.color);
+                        let selected = self.selected == Some(i);
+                        if ui
+                            .selectable_label(selected, entry.profile.name())
+                            .clicked()
+                        {
+                            self.selected = Some(i);
+                        }
+                    });
+                }
+            });
+        ui.add_space(8.0);
+        self.crystals_list(ui);
+    }
+
+    fn crystals_list(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.heading("Crystals");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui
+                    .small_button("Import…")
+                    .on_hover_text("Import CIF files (or drop them on the window)")
+                    .clicked()
+                {
+                    self.open_cif_dialog(ui.ctx());
+                }
+                if ui
+                    .small_button("Add…")
+                    .on_hover_text("Add a crystal from the library")
+                    .clicked()
+                {
+                    self.library_window.show_window();
+                }
+            });
+        });
+        ui.separator();
+        if self.crystals.is_empty() {
+            ui.weak("No crystal. Add one from the library or drop CIF files.");
             return;
         }
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            for (i, entry) in self.profiles.iter_mut().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut entry.visible, "")
-                        .on_hover_text("Show on the plot");
-                    let (rect, _) =
-                        ui.allocate_exact_size(egui::vec2(14.0, 4.0), egui::Sense::hover());
-                    ui.painter().rect_filled(rect, 1.0, entry.color);
-                    let selected = self.selected == Some(i);
-                    if ui
-                        .selectable_label(selected, entry.profile.name())
-                        .clicked()
-                    {
-                        self.selected = Some(i);
-                    }
-                });
-            }
-        });
+        let mut activate = None;
+        let mut edit = None;
+        let mut export = None;
+        let mut remove = None;
+        egui::ScrollArea::vertical()
+            .id_salt("crystal_list")
+            .show(ui, |ui| {
+                for (i, session) in self.crystals.iter_mut().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut session.visible, "")
+                            .on_hover_text("Show the lines on the plot");
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(4.0, 14.0), egui::Sense::hover());
+                        ui.painter().rect_filled(rect, 1.0, session.color);
+                        let active = self.active_crystal == Some(i);
+                        let text = format!(
+                            "{}   {}",
+                            session.crystal.name,
+                            session.crystal.group().name()
+                        );
+                        let response = ui.selectable_label(active, text).on_hover_text(
+                            "Click: make active (↑/↓). Double-click: edit. Right-click: more.",
+                        );
+                        if response.clicked() {
+                            activate = Some(i);
+                        }
+                        if response.double_clicked() {
+                            edit = Some(i);
+                        }
+                        response.context_menu(|ui| {
+                            if ui.button("Edit structure…").clicked() {
+                                edit = Some(i);
+                            }
+                            if ui.button("Export CIF…").clicked() {
+                                export = Some(i);
+                            }
+                            if ui.button("Remove").clicked() {
+                                remove = Some(i);
+                            }
+                        });
+                    });
+                }
+            });
+        if let Some(i) = activate.or(edit) {
+            self.set_active_crystal(Some(i));
+        }
+        if let Some(i) = edit {
+            self.structure_editor.open_for(i, &self.crystals[i].crystal);
+        }
+        if let Some(i) = export {
+            self.request_export(ui.ctx(), i);
+        }
+        if let Some(i) = remove {
+            self.remove_crystal(i);
+        }
     }
 
     fn inspector_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("Inspector");
         ui.separator();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            if self.active_crystal.is_some() {
+                egui::CollapsingHeader::new(RichText::new("Crystal").strong())
+                    .default_open(true)
+                    .show(ui, |ui| self.crystal_inspector(ui));
+                ui.add_space(6.0);
+            }
+            egui::CollapsingHeader::new(RichText::new("Profile").strong())
+                .default_open(true)
+                .show(ui, |ui| self.profile_inspector(ui));
+        });
+    }
+
+    /// Cell of the active crystal: free parameters, compression, references, Shift-drag
+    /// parameter.
+    fn crystal_inspector(&mut self, ui: &mut egui::Ui) {
+        let axis = self.plot.axis;
+        let mut export = false;
+        let mut edit = false;
+        let Some(index) = self.active_crystal else {
+            return;
+        };
+        let Some(session) = self.crystals.get_mut(index) else {
+            return;
+        };
+        let crystal = &session.crystal;
+        ui.label(RichText::new(&crystal.name).strong().color(session.color));
+        ui.weak(format!(
+            "{} · {}",
+            crystal.group(),
+            crystal.group().crystal_system()
+        ));
+        ui.add_space(4.0);
+        if let Some(cell) = crystals::cell_editor(ui, crystal, "active_cell") {
+            let _ = session.set_cell(cell);
+        }
+        ui.add_space(4.0);
+        let volume = session.crystal.cell().volume();
+        ui.label(format!("V = {volume:.4} Å³"));
+        ui.horizontal(|ui| {
+            ui.label("V/V₀");
+            let mut ratio = session.compression();
+            let slider = egui::Slider::new(&mut ratio, 0.5..=1.1)
+                .fixed_decimals(4)
+                .clamping(egui::SliderClamping::Never);
+            if ui
+                .add(slider)
+                .on_hover_text("Isotropic compression relative to the reference cell")
+                .changed()
+                && ratio > 0.0
+            {
+                let factor = (ratio / session.compression()).cbrt();
+                if let Ok(cell) = session.crystal.cell().scaled(factor) {
+                    let _ = session.set_cell(cell);
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            if ui
+                .button("Reference")
+                .on_hover_text("Back to the cell of the CIF or the library")
+                .clicked()
+            {
+                let reference = session.reference;
+                let _ = session.set_cell(reference);
+            }
+            let refined = session.last_refined;
+            if ui
+                .add_enabled(refined.is_some(), egui::Button::new("Last refined"))
+                .on_disabled_hover_text("Available after a cell refinement")
+                .clicked()
+                && let Some(cell) = refined
+            {
+                let _ = session.set_cell(cell);
+            }
+        });
+        let free = session.crystal.group().constraints().free_parameters();
+        let lengths: Vec<CellParameter> = free.iter().copied().filter(|p| p.is_length()).collect();
+        if lengths.len() > 1 {
+            ui.horizontal(|ui| {
+                ui.label("Shift + drag moves only");
+                for parameter in free {
+                    ui.selectable_value(
+                        &mut session.drag_parameter,
+                        Some(parameter),
+                        parameter.label(),
+                    );
+                }
+            });
+        }
+        let direction = if axis == Axis::DSpacing { "d" } else { "angle" };
+        ui.weak(format!(
+            "Drag a line on the plot, or ←/→ ({direction}; Shift ×10). ↑/↓: other crystal."
+        ));
+        for problem in [&session.intensity_problem, &session.line_problem]
+            .into_iter()
+            .flatten()
+        {
+            ui.colored_label(ui.visuals().warn_fg_color, problem);
+        }
+        ui.horizontal(|ui| {
+            edit = ui.button("Edit structure…").clicked();
+            export = ui.button("Export CIF…").clicked();
+        });
+        if edit {
+            self.structure_editor
+                .open_for(index, &self.crystals[index].crystal);
+        }
+        if export {
+            self.request_export(ui.ctx(), index);
+        }
+    }
+
+    fn profile_inspector(&mut self, ui: &mut egui::Ui) {
         let Some(profile) = self.selected_profile() else {
             ui.weak("Select a profile to see its details.");
             return;
@@ -480,8 +1060,53 @@ impl PressfitApp {
             })
             .collect();
         let reset = self.drawn_axis != Some(self.plot.axis);
-        let outcome = plot::show_plot(ui, &entries, &self.plot, reset);
+        let wavelength = self.readout_wavelength();
+        let d_range = self.visible_d_range();
+        let options = self.intensity_options;
+        if let Some((d_min, d_max)) = d_range {
+            for session in self.crystals.iter_mut().filter(|c| c.visible) {
+                session.lines(d_min, d_max, wavelength, options);
+            }
+        }
+        let overlays: Vec<CrystalOverlay<'_>> = if d_range.is_some() {
+            self.crystals
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.visible)
+                .map(|(i, c)| CrystalOverlay {
+                    index: i,
+                    name: &c.crystal.name,
+                    color: c.color,
+                    active: self.active_crystal == Some(i),
+                    lines: c.cached_lines(),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let over_line = self.hovered_line.as_ref().is_some_and(|hit| hit.active);
+        let (pressed, down) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down()));
+        if pressed {
+            self.pressed_on_line = over_line;
+        } else if !down {
+            self.pressed_on_line = false;
+        }
+        let line_mode = self.line_drag.is_some() || self.pressed_on_line || over_line;
+        let context = PlotContext {
+            settings: &self.plot,
+            overlays: &overlays,
+            wavelength,
+            reset,
+            line_mode,
+        };
+        let outcome = plot::show_plot(ui, &entries, &context);
+        drop(overlays);
         self.drawn_axis = Some(self.plot.axis);
+        self.hovered_line = outcome.hovered_line.clone();
+        if let Some(event) = outcome.line_drag.clone() {
+            let shift = ui.input(|i| i.modifiers.shift);
+            self.handle_line_drag(event, shift);
+        }
         if outcome.reset_requested {
             // Re-fit (with the default d range) at the next frame.
             self.drawn_axis = None;
@@ -576,6 +1201,11 @@ fn drop_overlay(ctx: &egui::Context) {
         egui::FontId::proportional(22.0),
         egui::Color32::WHITE,
     );
+}
+
+fn is_cif(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("cif"))
 }
 
 fn file_name(path: &Path) -> String {
@@ -775,6 +1405,234 @@ mod tests {
         assert!(text.contains("coarse"));
     }
 
+    fn add_from_library(app: &mut PressfitApp, name: &str) {
+        let crystal = app
+            .library
+            .iter()
+            .find(|c| c.name == name)
+            .cloned()
+            .unwrap();
+        app.add_crystal(crystal).unwrap();
+    }
+
+    #[test]
+    fn crystal_list_and_active_crystal() {
+        let mut app = PressfitApp::new(&egui::Context::default());
+        app.load_files(&[corpus("gold_dioptas.xy")]);
+        add_from_library(&mut app, "Au");
+        add_from_library(&mut app, "Re");
+        let cif = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/cif/Au.cif");
+        app.import_cifs(&[cif, corpus("missing.cif")]);
+        assert_eq!(app.crystals.len(), 3);
+        assert_eq!(app.active_crystal, Some(2));
+        assert_eq!(app.status.as_ref().unwrap().0, StatusKind::Error);
+        // Shift-drag moves c by default in a hexagonal cell, a in a cubic one.
+        assert_eq!(app.crystals[1].drag_parameter, Some(CellParameter::C));
+        assert_eq!(app.crystals[0].drag_parameter, Some(CellParameter::A));
+        app.set_active_crystal(Some(0));
+        for axis in [Axis::TwoTheta, Axis::DSpacing, Axis::Q] {
+            app.plot.axis = axis;
+            run_frames(&mut app);
+        }
+        assert!(app.skipped.is_empty());
+        // Lines cover the profile: Au 111 to beyond 20°.
+        let lines = app.crystals[0].cached_lines();
+        assert_eq!(lines[0].label, "111");
+        assert!(lines.len() >= 10);
+
+        app.remove_crystal(0);
+        assert_eq!((app.crystals.len(), app.active_crystal), (2, Some(0)));
+        assert_eq!(app.crystals[0].crystal.name, "Re");
+        app.remove_crystal(1);
+        app.remove_crystal(0);
+        assert_eq!(app.active_crystal, None);
+        run_frames(&mut app);
+    }
+
+    /// T3.6 validation: bring Au from its ambient cell onto the peaks of `gold_dioptas.xy`
+    /// (PDIndexer: a = 3.976715 Å) by dragging line 111, then fine-tune with the keys.
+    #[test]
+    fn manual_cell_adjustment() {
+        let mut app = PressfitApp::new(&egui::Context::default());
+        app.load_files(&[corpus("gold_dioptas.xy")]);
+        add_from_library(&mut app, "Au");
+        run_frames(&mut app);
+        let line = app.crystals[0].cached_lines()[0].clone();
+        assert_eq!(line.label, "111");
+
+        // Drag 111 to the observed peak (2θ from the PDIndexer cell, λ = 0.3738 Å).
+        let target_d = 3.976715 / 3f64.sqrt();
+        app.handle_line_drag(
+            LineDragEvent::Start(LineHit {
+                crystal: 0,
+                line: 0,
+                active: true,
+            }),
+            false,
+        );
+        app.handle_line_drag(LineDragEvent::Move { target_d }, false);
+        app.handle_line_drag(LineDragEvent::Stop, false);
+        let cell = *app.crystals[0].crystal.cell();
+        approx::assert_relative_eq!(cell.a(), 3.976715, max_relative = 1e-12);
+        approx::assert_relative_eq!(
+            app.crystals[0].compression(),
+            (3.976715f64 / 4.0782).powi(3),
+            max_relative = 1e-12
+        );
+        assert!(app.line_drag.is_none());
+
+        // →: lines to higher 2θ, i.e. smaller cell, by 1e-4 (Shift: 1e-3).
+        app.nudge_active(1.0, false);
+        approx::assert_relative_eq!(
+            app.crystals[0].crystal.cell().a(),
+            3.976715 * (1.0 - 1e-4),
+            max_relative = 1e-12
+        );
+        app.nudge_active(-1.0, true);
+        approx::assert_relative_eq!(
+            app.crystals[0].crystal.cell().a(),
+            3.976715 * (1.0 - 1e-4) * (1.0 + 1e-3),
+            max_relative = 1e-12
+        );
+        // On the d axis → means larger d.
+        app.plot.axis = Axis::DSpacing;
+        let before = app.crystals[0].crystal.cell().a();
+        app.nudge_active(1.0, false);
+        assert!(app.crystals[0].crystal.cell().a() > before);
+
+        // Shift-drag of a hexagonal line moves c only.
+        add_from_library(&mut app, "Re");
+        run_frames(&mut app);
+        let lines = app.crystals[1].cached_lines().to_vec();
+        let index = lines.iter().position(|l| l.label == "002").unwrap();
+        let a = app.crystals[1].crystal.cell().a();
+        app.handle_line_drag(
+            LineDragEvent::Start(LineHit {
+                crystal: 1,
+                line: index,
+                active: true,
+            }),
+            true,
+        );
+        app.handle_line_drag(LineDragEvent::Move { target_d: 2.2 }, true);
+        let cell = *app.crystals[1].crystal.cell();
+        approx::assert_relative_eq!(cell.c(), 4.4, max_relative = 1e-10);
+        assert_eq!(cell.a(), a);
+
+        // Inactive lines are not grabbed.
+        app.handle_line_drag(LineDragEvent::Stop, true);
+        app.handle_line_drag(
+            LineDragEvent::Start(LineHit {
+                crystal: 0,
+                line: 0,
+                active: false,
+            }),
+            false,
+        );
+        assert!(app.line_drag.is_none());
+    }
+
+    /// The real gesture: hover a line of the active crystal, drag it with the left button. The
+    /// cell follows and the view does not zoom.
+    #[test]
+    fn dragging_a_line_with_the_mouse() {
+        let mut app = PressfitApp::new(&egui::Context::default());
+        app.load_files(&[corpus("gold_dioptas.xy")]);
+        add_from_library(&mut app, "Au");
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size([1280.0, 800.0])
+            .build_ui_state(
+                |ui, app: &mut PressfitApp| {
+                    // No system fonts in this test (the harness panics on missing glyphs such
+                    // as ⁻¹): draw a box instead.
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
+                    app.show(ui);
+                },
+                app,
+            );
+        harness.run();
+
+        // Find the 111 bar along the bottom of the plot.
+        let mut grip = None;
+        'search: for y in (560..780).rev().step_by(20) {
+            for x in (240..1010).step_by(3) {
+                let position = egui::pos2(x as f32, y as f32);
+                harness.hover_at(position);
+                harness.step();
+                if harness
+                    .state()
+                    .hovered_line
+                    .as_ref()
+                    .is_some_and(|hit| hit.active && hit.line == 0)
+                {
+                    grip = Some(position);
+                    break 'search;
+                }
+            }
+        }
+        let grip = grip.expect("the 111 line of Au is drawn and can be hovered");
+        let a = harness.state().crystals[0].crystal.cell().a();
+
+        harness.drag_at(grip);
+        harness.step();
+        for shift in [-4.0, -12.0, -20.0] {
+            harness.hover_at(grip + egui::vec2(shift, 0.0));
+            harness.step();
+        }
+        assert!(harness.state().line_drag.is_some());
+        harness.drop_at(grip + egui::vec2(-20.0, 0.0));
+        harness.run();
+        let app = harness.state();
+        assert!(app.line_drag.is_none());
+        // Dragged to lower 2θ: larger d, larger cell.
+        assert!(app.crystals[0].crystal.cell().a() > a);
+        // 20 px is about 0.9° at 2θ ≈ 9°: roughly 10 % on d.
+        let dragged = app.crystals[0].crystal.cell().a();
+        assert!(dragged < a * 1.2);
+
+        // Keyboard, with no text field focused: → shrinks the cell (lines to higher 2θ).
+        harness.key_press(egui::Key::ArrowRight);
+        harness.run();
+        approx::assert_relative_eq!(
+            harness.state().crystals[0].crystal.cell().a(),
+            dragged * (1.0 - FINE_STEP),
+            max_relative = 1e-12
+        );
+        // ↓ goes to the next crystal.
+        add_from_library(harness.state_mut(), "NaCl (B1)");
+        harness.run();
+        assert_eq!(harness.state().active_crystal, Some(1));
+        harness.key_press(egui::Key::ArrowDown);
+        harness.run();
+        assert_eq!(harness.state().active_crystal, Some(0));
+
+        // The library and the structure editor open without trouble.
+        harness.state_mut().library_window.show_window();
+        let crystal = harness.state().crystals[0].crystal.clone();
+        harness.state_mut().structure_editor.open_for(0, &crystal);
+        harness.run();
+        assert!(harness.state().library_window.open && harness.state().structure_editor.open);
+    }
+
+    #[test]
+    fn cif_export_round_trip() {
+        let mut app = PressfitApp::new(&egui::Context::default());
+        add_from_library(&mut app, "Re");
+        let dir = std::env::temp_dir().join(format!("pressfit-test-cif-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("Re.cif");
+        app.export_cif(0, &path);
+        app.import_cifs(std::slice::from_ref(&path));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(app.crystals.len(), 2);
+        assert_eq!(app.crystals[1].crystal.group().number(), 194);
+        assert_eq!(
+            app.crystals[1].crystal.cell(),
+            app.crystals[0].crystal.cell()
+        );
+    }
+
     /// Renders the window with the gold corpus loaded, in light and dark themes, to PNG files.
     ///
     /// Needs a GPU (or a software Vulkan/GL driver), so it is not part of the normal test run:
@@ -794,9 +1652,11 @@ mod tests {
             (egui::Theme::Light, "light"),
             (egui::Theme::Dark, "dark"),
             (egui::Theme::Light, "dialog"),
+            (egui::Theme::Dark, "crystals"),
         ] {
-            let dark = theme == egui::Theme::Dark;
             let dialog = name == "dialog";
+            let windows = name == "crystals";
+            let dark = name == "dark";
             let bare = bare.clone();
             let mut app = None;
             let mut harness = egui_kittest::Harness::builder()
@@ -816,6 +1676,21 @@ mod tests {
                         if dialog {
                             app.load_files(&bare);
                         }
+                        for name in ["NaCl (B1)", "Au"] {
+                            add_from_library(&mut app, name);
+                        }
+                        if let Some(au) = app.active_mut() {
+                            let cell = au.crystal.cell().scaled(0.9751).unwrap();
+                            au.set_cell(cell).unwrap();
+                        }
+                        if windows {
+                            // Re active, with its structure editor and the library open.
+                            add_from_library(&mut app, "Re");
+                            app.library_window.show_window();
+                            app.library_window.query = "standard".to_owned();
+                            let re = app.crystals[2].crystal.clone();
+                            app.structure_editor.open_for(2, &re);
+                        }
                         if dark {
                             app.plot = PlotSettings {
                                 axis: Axis::DSpacing,
@@ -830,6 +1705,11 @@ mod tests {
             harness.run();
             if dark {
                 harness.hover_at(egui::pos2(620.0, 400.0));
+                harness.run();
+            } else if name == "light" {
+                // Over the 111 line of Au: hover label and grab cursor.
+                harness.hover_at(egui::pos2(520.0, 690.0));
+                harness.run();
                 harness.run();
             }
             let image = harness.render().unwrap();

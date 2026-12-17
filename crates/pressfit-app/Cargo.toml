@@ -16,6 +16,7 @@ path = "src/main.rs"
 [dependencies]
 pressfit-core.workspace = true
 pressfit-io.workspace = true
+pressfit-cryst.workspace = true
 eframe = { workspace = true, features = ["persistence"] }
 serde.workspace = true
 egui_plot.workspace = true

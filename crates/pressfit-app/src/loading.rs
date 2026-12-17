@@ -251,10 +251,26 @@ impl MissingInfoDialog {
     }
 }
 
+/// What a file dialog is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileRequest {
+    /// Open `.xy` profiles.
+    OpenProfiles,
+    /// Import crystal structures from CIF files.
+    OpenCif,
+    /// Save a crystal of the session as CIF, under a suggested file name.
+    SaveCif {
+        /// Index of the crystal in the session list.
+        crystal: usize,
+        /// Suggested file name.
+        file_name: String,
+    },
+}
+
 /// Native file dialog run on a background thread so the window keeps repainting.
 #[derive(Default)]
 pub struct FilePicker {
-    receiver: Option<mpsc::Receiver<Vec<PathBuf>>>,
+    receiver: Option<mpsc::Receiver<(FileRequest, Vec<PathBuf>)>>,
 }
 
 impl FilePicker {
@@ -263,35 +279,53 @@ impl FilePicker {
     }
 
     /// Opens the dialog unless one is already open.
-    pub fn open(&mut self, ctx: &egui::Context, directory: Option<PathBuf>) {
+    pub fn open(&mut self, ctx: &egui::Context, directory: Option<PathBuf>, request: FileRequest) {
         if self.is_open() {
             return;
         }
         let (sender, receiver) = mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let mut dialog = rfd::FileDialog::new()
-                .set_title("Open integrated profiles")
-                .add_filter("Integrated profiles (.xy)", &["xy", "XY"])
-                .add_filter("All files", &["*"]);
+            let mut dialog = rfd::FileDialog::new();
             if let Some(dir) = directory {
                 dialog = dialog.set_directory(dir);
             }
-            let files = dialog.pick_files().unwrap_or_default();
+            let files = match &request {
+                FileRequest::OpenProfiles => dialog
+                    .set_title("Open integrated profiles")
+                    .add_filter("Integrated profiles (.xy)", &["xy", "XY"])
+                    .add_filter("All files", &["*"])
+                    .pick_files()
+                    .unwrap_or_default(),
+                FileRequest::OpenCif => dialog
+                    .set_title("Import crystal structures")
+                    .add_filter("Crystallographic Information File (.cif)", &["cif", "CIF"])
+                    .add_filter("All files", &["*"])
+                    .pick_files()
+                    .unwrap_or_default(),
+                FileRequest::SaveCif { file_name, .. } => dialog
+                    .set_title("Export crystal structure")
+                    .add_filter("Crystallographic Information File (.cif)", &["cif"])
+                    .set_file_name(file_name)
+                    .save_file()
+                    .into_iter()
+                    .collect(),
+            };
             // The receiver may be gone if the window closed meanwhile: nothing to do then.
-            let _ = sender.send(files);
+            let _ = sender.send((request, files));
             ctx.request_repaint();
         });
         self.receiver = Some(receiver);
     }
 
-    /// Files chosen by the user, once the dialog has closed.
-    pub fn poll(&mut self) -> Option<Vec<PathBuf>> {
+    /// The request and the files chosen by the user, once the dialog has closed (no file if it
+    /// was cancelled).
+    pub fn poll(&mut self) -> Option<(FileRequest, Vec<PathBuf>)> {
         let result = self.receiver.as_ref()?.try_recv();
         match result {
-            Ok(files) => {
+            Ok(answer) => {
                 self.receiver = None;
-                Some(files)
+                Some(answer)
             }
             Err(mpsc::TryRecvError::Empty) => None,
             Err(mpsc::TryRecvError::Disconnected) => {
