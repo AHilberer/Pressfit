@@ -6,6 +6,8 @@
 //! the plot follows a cell change without recomputing anything else.
 
 use eframe::egui::{self, Color32, RichText};
+
+use crate::space_group_browser::{BrowserAction, SpaceGroupBrowser};
 use pressfit_cryst::{
     AtomSite, CellParameter, CrystError, Crystal, Hkl, IntensityCalculator, IntensityOptions,
     ParameterRule, ReflectionGenerator, ReflectionRange, SpaceGroup, UnitCell,
@@ -468,6 +470,7 @@ pub struct StructureEditor {
     group_error: Option<String>,
     /// Crystal edited, to refresh the group field when another one becomes active.
     editing: Option<usize>,
+    pub browser: SpaceGroupBrowser,
 }
 
 impl StructureEditor {
@@ -476,6 +479,7 @@ impl StructureEditor {
         self.editing = Some(index);
         self.group_text = crystal.group().name();
         self.group_error = None;
+        self.browser.open = false;
     }
 
     /// Shows the editor of `session` (crystal number `index`). Returns true when the crystal
@@ -494,6 +498,7 @@ impl StructureEditor {
         }
         let mut changed = false;
         let mut structure_changed = false;
+        let mut group_choice: Option<SpaceGroup> = None;
         let mut open = self.open;
         egui::Window::new("Structure")
             .open(&mut open)
@@ -521,22 +526,31 @@ impl StructureEditor {
                         }
                         ui.end_row();
                         let label = ui.label("Space group").id;
-                        let response = ui
-                            .add(
-                                egui::TextEdit::singleline(&mut self.group_text)
-                                    .hint_text("number, Fm-3m, P 1 21/c 1, R-3m:R…"),
-                            )
-                            .labelled_by(label);
-                        if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                            match change_group(crystal, &self.group_text) {
-                                Ok(()) => {
-                                    self.group_error = None;
-                                    self.group_text = crystal.group().name();
-                                    structure_changed = true;
+                        ui.horizontal(|ui| {
+                            let response = ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut self.group_text)
+                                        .hint_text("number, Fm-3m, P 1 21/c 1, R-3m:R…"),
+                                )
+                                .labelled_by(label);
+                            if response.lost_focus()
+                                && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                            {
+                                match SpaceGroup::from_symbol(&self.group_text) {
+                                    Ok(group) => group_choice = Some(group),
+                                    Err(error) => self.group_error = Some(error.to_string()),
                                 }
-                                Err(error) => self.group_error = Some(error.to_string()),
                             }
-                        }
+                            if ui
+                                .button("Browse…")
+                                .on_hover_text(
+                                    "Choose among the 230 space groups by crystal system and class",
+                                )
+                                .clicked()
+                            {
+                                self.browser.open_at(crystal.group());
+                            }
+                        });
                         ui.end_row();
                         ui.label("");
                         match &self.group_error {
@@ -568,6 +582,22 @@ impl StructureEditor {
                 }
             });
         self.open = open;
+        if !self.open {
+            self.browser.open = false;
+        }
+        if let Some(BrowserAction::Apply(group)) = self.browser.show(ctx) {
+            group_choice = Some(*group);
+        }
+        if let Some(group) = group_choice {
+            match change_group(&mut session.crystal, group) {
+                Ok(()) => {
+                    self.group_error = None;
+                    self.group_text = session.crystal.group().name();
+                    structure_changed = true;
+                }
+                Err(error) => self.group_error = Some(error.to_string()),
+            }
+        }
         if structure_changed {
             // A failure here would come from the backend; keep the previous generator then.
             let _ = session.rebuild();
@@ -578,8 +608,7 @@ impl StructureEditor {
 }
 
 /// Puts the crystal in another space group; the cell is forced to the new symmetry.
-fn change_group(crystal: &mut Crystal, text: &str) -> Result<(), CrystError> {
-    let group = SpaceGroup::from_symbol(text)?;
+fn change_group(crystal: &mut Crystal, group: SpaceGroup) -> Result<(), CrystError> {
     let cell = group.constraints().apply(crystal.cell())?;
     let mut changed = Crystal::new(&crystal.name, group, cell, crystal.sites().to_vec())?;
     changed.formula = crystal.formula.take();
@@ -648,7 +677,7 @@ fn atoms_editor(ui: &mut egui::Ui, sites: &mut Vec<AtomSite>) -> bool {
                         changed = true;
                     }
                     if ui
-                        .small_button("✕")
+                        .small_button("×")
                         .on_hover_text("Remove this atom")
                         .clicked()
                     {
@@ -742,9 +771,9 @@ mod tests {
     #[test]
     fn group_change_forces_the_symmetry() {
         let mut crystal = new_crystal();
-        change_group(&mut crystal, "P63/mmc").unwrap();
+        change_group(&mut crystal, SpaceGroup::from_symbol("P63/mmc").unwrap()).unwrap();
         assert_eq!(crystal.cell().gamma(), 120.0);
-        assert!(change_group(&mut crystal, "Xyz").is_err());
+        assert!(SpaceGroup::from_symbol("Xyz").is_err());
         assert_eq!(crystal.group().number(), 194);
     }
 }

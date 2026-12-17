@@ -2169,9 +2169,11 @@ mod tests {
             (egui::Theme::Dark, "dark"),
             (egui::Theme::Light, "dialog"),
             (egui::Theme::Dark, "crystals"),
+            (egui::Theme::Light, "browser"),
         ] {
             let dialog = name == "dialog";
             let windows = name == "crystals";
+            let browser = name == "browser";
             let dark = name == "dark";
             let bare = bare.clone();
             let mut app = None;
@@ -2212,6 +2214,12 @@ mod tests {
                             app.library_window.query = "standard".to_owned();
                             let re = app.crystals[2].crystal.clone();
                             app.structure_editor.open_for(2, &re);
+                        }
+                        if browser {
+                            // Space-group browser opened from the structure editor of Au.
+                            let au = app.crystals[1].crystal.clone();
+                            app.structure_editor.open_for(1, &au);
+                            app.structure_editor.browser.open_at(au.group());
                         }
                         if dark {
                             app.plot = PlotSettings {

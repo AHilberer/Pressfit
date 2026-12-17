@@ -12,6 +12,7 @@ mod fitting;
 mod loading;
 mod plot;
 mod prefs;
+mod space_group_browser;
 
 use app::PressfitApp;
 
