@@ -46,6 +46,15 @@ pub enum CrystError {
     /// No X-ray form factor for this species.
     #[error("unknown chemical species \"{0}\"")]
     UnknownSpecies(String),
+    /// A CIF file could not be read as a structure.
+    #[error("CIF: {0}")]
+    Cif(String),
+    /// A file could not be read or written.
+    #[error("{0}")]
+    Io(String),
+    /// The crystal database is malformed.
+    #[error("crystal database: {0}")]
+    Database(String),
     /// Unexpected failure inside the symmetry backend.
     #[error("symmetry backend error: {0}")]
     Backend(String),

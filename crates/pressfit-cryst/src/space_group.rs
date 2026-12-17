@@ -139,6 +139,26 @@ impl SpaceGroup {
         }
     }
 
+    /// Table setting whose operations are exactly `group` (e.g. the symmetry read from a CIF).
+    ///
+    /// The symbols the file gave (`hints`: Hall, Hermann-Mauguin or number) are tried first,
+    /// then the whole table. `None` when the operations match no tabulated setting (unusual
+    /// origin or axes).
+    pub(crate) fn matching(group: &ps::SpaceGroup, hints: &[&str]) -> Option<Self> {
+        let candidates = hints.iter().flat_map(|hint| {
+            [Self::from_hall_symbol(hint), Self::from_symbol(hint)]
+                .into_iter()
+                .flatten()
+        });
+        let table = (1..=TABLE_SIZE).filter_map(|hall_number| {
+            let entry = hall_symbol_entry(hall_number)?;
+            Self::from_hall_symbol(&entry.hall_symbol.replace('=', "\"")).ok()
+        });
+        candidates
+            .chain(table)
+            .find(|candidate| candidate.group == *group)
+    }
+
     fn from_info(info: phasesmith_io::SpaceGroupInfo) -> Result<Self, CrystError> {
         // PhaseSmith gives the symbol of the group type ("P 21/c" even for the "P 1 1 21/b"
         // setting): take the setting's own symbols from the table entry.

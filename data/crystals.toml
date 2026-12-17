@@ -1,0 +1,174 @@
+# Built-in crystal database of Pressfit.
+#
+# Each [[crystal]] gives a space group (number or symbol, see pressfit-cryst), the cell (only
+# the free parameters are needed: b, c and the angles default to the symmetry of the group) and
+# the atoms of the asymmetric unit. Lengths in Å, B in Å².
+#
+# Cells are ambient-condition values (except the rare gases, see below), as starting points:
+# the cell is then adjusted by hand on the pattern and refined. References are given per entry;
+# no displacement parameter is set (B = 0), which slightly overestimates high-angle intensities.
+
+# --- Pressure standards ------------------------------------------------------------------------
+
+[[crystal]]
+name = "Au"
+category = "pressure standard"
+space_group = "Fm-3m"
+cell = { a = 4.0782 }
+atoms = [{ label = "Au1", species = "Au", xyz = [0, 0, 0] }]
+reference = "ambient; ICDD 04-0784"
+
+[[crystal]]
+name = "Pt"
+category = "pressure standard"
+space_group = "Fm-3m"
+cell = { a = 3.9231 }
+atoms = [{ label = "Pt1", species = "Pt", xyz = [0, 0, 0] }]
+reference = "ambient; ICDD 04-0802"
+
+[[crystal]]
+name = "Cu"
+category = "pressure standard"
+space_group = "Fm-3m"
+cell = { a = 3.6150 }
+atoms = [{ label = "Cu1", species = "Cu", xyz = [0, 0, 0] }]
+reference = "ambient; ICDD 04-0836"
+
+[[crystal]]
+name = "Ag"
+category = "pressure standard"
+space_group = "Fm-3m"
+cell = { a = 4.0862 }
+atoms = [{ label = "Ag1", species = "Ag", xyz = [0, 0, 0] }]
+reference = "ambient; ICDD 04-0783"
+
+[[crystal]]
+name = "Al"
+category = "pressure standard"
+space_group = "Fm-3m"
+cell = { a = 4.0494 }
+atoms = [{ label = "Al1", species = "Al", xyz = [0, 0, 0] }]
+reference = "ambient; ICDD 04-0787"
+
+[[crystal]]
+name = "Mo"
+category = "pressure standard"
+space_group = "Im-3m"
+cell = { a = 3.1470 }
+atoms = [{ label = "Mo1", species = "Mo", xyz = [0, 0, 0] }]
+reference = "ambient; ICDD 42-1120"
+
+[[crystal]]
+name = "W"
+category = "pressure standard"
+space_group = "Im-3m"
+cell = { a = 3.1648 }
+atoms = [{ label = "W1", species = "W", xyz = [0, 0, 0] }]
+reference = "ambient; ICDD 04-0806"
+
+[[crystal]]
+name = "Ta"
+category = "pressure standard"
+space_group = "Im-3m"
+cell = { a = 3.3058 }
+atoms = [{ label = "Ta1", species = "Ta", xyz = [0, 0, 0] }]
+reference = "ambient; ICDD 04-0788"
+
+[[crystal]]
+name = "Re"
+category = "pressure standard"
+space_group = "P63/mmc"
+cell = { a = 2.761, c = 4.458 }
+atoms = [{ label = "Re1", species = "Re", xyz = [0.333333333333, 0.666666666667, 0.25] }]
+reference = "ambient; ICDD 05-0702"
+
+[[crystal]]
+name = "MgO"
+formula = "Mg O"
+category = "pressure standard"
+space_group = "Fm-3m"
+cell = { a = 4.2112 }
+atoms = [
+    { label = "Mg1", species = "Mg2+", xyz = [0, 0, 0] },
+    { label = "O1", species = "O2-", xyz = [0.5, 0.5, 0.5] },
+]
+reference = "ambient; ICDD 45-0946"
+
+# --- Pressure media ----------------------------------------------------------------------------
+
+[[crystal]]
+name = "NaCl (B1)"
+formula = "Na Cl"
+category = "pressure medium"
+space_group = "Fm-3m"
+cell = { a = 5.6402 }
+atoms = [
+    { label = "Na1", species = "Na1+", xyz = [0, 0, 0] },
+    { label = "Cl1", species = "Cl1-", xyz = [0.5, 0.5, 0.5] },
+]
+reference = "ambient; ICDD 05-0628"
+
+[[crystal]]
+name = "KCl (B1)"
+formula = "K Cl"
+category = "pressure medium"
+space_group = "Fm-3m"
+cell = { a = 6.2917 }
+atoms = [
+    { label = "K1", species = "K1+", xyz = [0, 0, 0] },
+    { label = "Cl1", species = "Cl1-", xyz = [0.5, 0.5, 0.5] },
+]
+reference = "ambient; ICDD 41-1476"
+
+# Rare gases are solid only under pressure (or at low temperature): these cells are reference
+# volumes, far from what is seen in a diamond-anvil cell. Adjust a by hand on the pattern.
+
+[[crystal]]
+name = "Ne"
+category = "pressure medium"
+space_group = "Fm-3m"
+cell = { a = 4.4637 }
+atoms = [{ label = "Ne1", species = "Ne", xyz = [0, 0, 0] }]
+reference = "V0 = 22.234 Å³/atom (Fei et al. 2007, PNAS 104, 9182)"
+
+[[crystal]]
+name = "Ar"
+category = "pressure medium"
+space_group = "Fm-3m"
+cell = { a = 5.311 }
+atoms = [{ label = "Ar1", species = "Ar", xyz = [0, 0, 0] }]
+reference = "fcc Ar near 4 K"
+
+# --- Calibrants --------------------------------------------------------------------------------
+
+[[crystal]]
+name = "CeO2"
+formula = "Ce O2"
+category = "calibrant"
+space_group = "Fm-3m"
+cell = { a = 5.41165 }
+atoms = [
+    { label = "Ce1", species = "Ce4+", xyz = [0, 0, 0] },
+    { label = "O1", species = "O2-", xyz = [0.25, 0.25, 0.25] },
+]
+reference = "NIST SRM 674b"
+
+[[crystal]]
+name = "LaB6"
+formula = "La B6"
+category = "calibrant"
+space_group = "Pm-3m"
+cell = { a = 4.15683 }
+atoms = [
+    { label = "La1", species = "La", xyz = [0, 0, 0] },
+    { label = "B1", species = "B", xyz = [0.1996, 0.5, 0.5] },
+]
+reference = "NIST SRM 660c"
+
+[[crystal]]
+name = "Si"
+category = "calibrant"
+space_group = "Fd-3m:2"
+cell = { a = 5.43102 }
+atoms = [{ label = "Si1", species = "Si", xyz = [0.125, 0.125, 0.125] }]
+reference = "ideal Si, CODATA 2018 (a = 5.431020511 Å at 22.5 °C)"

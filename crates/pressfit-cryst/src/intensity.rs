@@ -48,6 +48,9 @@ pub struct AtomSite {
     pub occupancy: f64,
     /// Isotropic displacement parameter U (Å²); B = 8π²U.
     pub u_iso: f64,
+    /// Anisotropic displacement tensor U (Å², CIF convention, order 11 22 33 23 13 12). When
+    /// present it replaces `u_iso`.
+    pub u_aniso: Option<[f64; 6]>,
 }
 
 impl AtomSite {
@@ -60,6 +63,7 @@ impl AtomSite {
             position,
             occupancy: 1.0,
             u_iso: 0.0,
+            u_aniso: None,
         }
     }
 
@@ -101,6 +105,8 @@ pub struct IntensityCalculator {
     positions: Vec<[f64; 3]>,
     occupancies: Vec<f64>,
     u_iso: Vec<f64>,
+    anisotropic: Vec<bool>,
+    u_aniso: Vec<[f64; 6]>,
     warnings: Vec<String>,
 }
 
@@ -136,6 +142,12 @@ impl IntensityCalculator {
             if !(site.u_iso.is_finite() && site.u_iso >= 0.0) {
                 return invalid("U must be positive or zero");
             }
+            if site
+                .u_aniso
+                .is_some_and(|u| u.iter().any(|value| !value.is_finite()))
+            {
+                return invalid("anisotropic U must be finite");
+            }
             let (key, fallback) = species_key(&site.species)
                 .ok_or_else(|| CrystError::UnknownSpecies(site.species.clone()))?;
             if fallback {
@@ -155,6 +167,11 @@ impl IntensityCalculator {
             positions: sites.iter().map(|site| site.position).collect(),
             occupancies: sites.iter().map(|site| site.occupancy).collect(),
             u_iso: sites.iter().map(|site| site.u_iso).collect(),
+            anisotropic: sites.iter().map(|site| site.u_aniso.is_some()).collect(),
+            u_aniso: sites
+                .iter()
+                .map(|site| site.u_aniso.unwrap_or_default())
+                .collect(),
             warnings,
         })
     }
@@ -256,7 +273,6 @@ impl IntensityCalculator {
             .scattering
             .evaluate(&s_values)
             .map_err(|error| CrystError::Backend(error.to_string()))?;
-        let sites = self.positions.len();
         let ones = vec![1.0; hkls.len()];
         let zeros = vec![0.0; hkls.len()];
         calculate_structure_factor_values(
@@ -268,8 +284,8 @@ impl IntensityCalculator {
                 fractional_xyz: &self.positions,
                 occupancy: &self.occupancies,
                 u_iso_angstrom2: &self.u_iso,
-                anisotropic_mask: &vec![false; sites],
-                u_aniso_cif_angstrom2: &vec![[0.0; 6]; sites],
+                anisotropic_mask: &self.anisotropic,
+                u_aniso_cif_angstrom2: &self.u_aniso,
                 scattering_real: &amplitudes.real,
                 scattering_imag: &amplitudes.imag,
                 d_scattering_real_d_s: &amplitudes.d_real_d_s,
