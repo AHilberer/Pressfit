@@ -1,0 +1,29 @@
+//! Error type of the crystallography crate.
+
+use crate::constraints::CellParameter;
+
+/// Failure of a crystallographic calculation or lookup.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum CrystError {
+    /// The six cell parameters do not define a valid cell.
+    #[error("invalid unit cell: {0}")]
+    InvalidCell(String),
+    /// hkl = (0, 0, 0) has no d-spacing.
+    #[error("hkl = (0 0 0) has no d-spacing")]
+    ZeroReflection,
+    /// No space group has this international number.
+    #[error("space-group number {0} is outside 1 to 230")]
+    InvalidSpaceGroupNumber(i32),
+    /// The symbol matches no space group or setting.
+    #[error("unknown space-group symbol \"{0}\"")]
+    UnknownSpaceGroup(String),
+    /// The cell constraints of this setting are not of a supported form.
+    #[error("unsupported cell constraints for space group {0}")]
+    UnsupportedMetric(String),
+    /// The parameter is fixed or tied to another one by symmetry.
+    #[error("{0} is not a free parameter of this cell")]
+    NotFree(CellParameter),
+    /// Unexpected failure inside the symmetry backend.
+    #[error("symmetry backend error: {0}")]
+    Backend(String),
+}

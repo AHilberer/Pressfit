@@ -1,8 +1,24 @@
 //! Pressfit crystallography.
 //!
-//! Unit cells, space groups, reflection lists with multiplicities and relative X-ray
-//! intensities, and crystal structure import (CIF). The space-group backend is chosen in
-//! task T3.0 of `PLAN.md`.
+//! Unit cells, space groups and the cell-parameter constraints they impose. Reflection lists,
+//! X-ray intensities and CIF import come next (tasks T3.2 to T3.4 of `PLAN.md`).
+//!
+//! The space-group tables and the symmetry arithmetic come from PhaseSmith
+//! (`phasesmith-crystallography` and `phasesmith-io`, MIT licence, by Clemens Prescher), which
+//! itself uses the `moyo` space-group database. Only this crate talks to PhaseSmith: the rest of
+//! Pressfit uses the types defined here, so a change in PhaseSmith stays local.
+//!
+//! Units: lengths in Å, angles in degrees, volumes in Å³.
+
+mod cell;
+mod constraints;
+mod error;
+mod space_group;
+
+pub use cell::{Hkl, UnitCell};
+pub use constraints::{CellConstraints, CellParameter, ParameterRule};
+pub use error::CrystError;
+pub use space_group::{CrystalSystem, SpaceGroup};
 
 /// Crate version, as declared in `Cargo.toml`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
