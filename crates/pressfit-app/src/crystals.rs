@@ -63,6 +63,8 @@ pub struct SessionCrystal {
     pub visible: bool,
     /// Parameter moved alone when a line is dragged with Shift held.
     pub drag_parameter: Option<CellParameter>,
+    /// Labels of the lines left out of the fits (unticked in the fit table).
+    pub excluded: std::collections::HashSet<String>,
     generator: ReflectionGenerator,
     intensities: Option<IntensityCalculator>,
     /// Why the intensities are unavailable, if they are.
@@ -84,6 +86,7 @@ impl SessionCrystal {
             color,
             visible: true,
             drag_parameter: None,
+            excluded: std::collections::HashSet::new(),
             generator,
             intensities: None,
             intensity_problem: None,
@@ -137,6 +140,15 @@ impl SessionCrystal {
     /// V / V0, V0 being the volume of the reference cell.
     pub fn compression(&self) -> f64 {
         self.crystal.cell().volume() / self.reference.volume()
+    }
+
+    /// Lines between `d_min` and `d_max` (Å), without cache and without intensities.
+    pub fn line_list(&self, d_min: f64, d_max: f64) -> Result<Vec<CrystalLine>, CrystError> {
+        let mut lines = self.compute_lines(d_min, d_max, None, IntensityOptions::default())?;
+        for line in &mut lines {
+            line.intensity = None;
+        }
+        Ok(lines)
     }
 
     /// Lines of the last call to [`Self::lines`].

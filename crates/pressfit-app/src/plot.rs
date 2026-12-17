@@ -10,6 +10,11 @@ use pressfit_core::axis::convert;
 use pressfit_core::{Axis, AxisError, Profile};
 
 use crate::crystals::CrystalLine;
+use crate::fitting::FitCurve;
+
+/// Position of the residual curve: its zero sits this fraction of the largest intensity below
+/// the profile's zero (linear scale only).
+const RESIDUAL_OFFSET: f64 = 0.08;
 
 /// Height of a 100 % line bar, as a fraction of the plot height.
 const BAR_HEIGHT: f32 = 0.22;
@@ -74,6 +79,8 @@ pub struct PlotEntry<'a> {
     pub color: Color32,
     pub visible: bool,
     pub selected: bool,
+    /// Fitted curves of this profile (model and residual of each window).
+    pub fit: Option<&'a [FitCurve]>,
 }
 
 /// Points of one profile in plot coordinates.
@@ -103,6 +110,34 @@ pub fn series_points(
             .collect()
     };
     Ok(points)
+}
+
+/// Points of a curve given on the profile's own axis (a fitted model or residual), placed like
+/// the profile (`rank`, `max_intensity` as in [`series_points`]) and moved down by `drop`
+/// intensity units (linear scale).
+fn curve_points(
+    profile: &Profile,
+    xs: &[f64],
+    ys: &[f64],
+    settings: &PlotSettings,
+    rank: usize,
+    max_intensity: f64,
+    drop: f64,
+) -> Vec<[f64; 2]> {
+    let shift = settings.offset * rank as f64;
+    let floor = (max_intensity * LOG_FLOOR_RATIO).max(f64::MIN_POSITIVE);
+    xs.iter()
+        .zip(ys)
+        .filter_map(|(&x, &y)| {
+            let x = convert(x, profile.axis(), settings.axis, profile.wavelength()).ok()?;
+            let y = if settings.log_scale {
+                y.max(floor).log10() + shift
+            } else {
+                y + shift * max_intensity - drop
+            };
+            Some([x, y])
+        })
+        .collect()
 }
 
 /// The same pointer position expressed as 2θ (°), d (Å) and q (Å⁻¹).
@@ -288,6 +323,43 @@ pub fn show_plot(
                         .color(entry.color)
                         .width(width),
                 );
+                for curve in entry.fit.unwrap_or_default() {
+                    let model = curve_points(
+                        entry.profile,
+                        &curve.x,
+                        &curve.model,
+                        settings,
+                        rank,
+                        max_intensity,
+                        0.0,
+                    );
+                    lines.push(
+                        Line::new("fit", PlotPoints::new(model))
+                            .color(fit_color(ui))
+                            .width(1.5),
+                    );
+                    if !settings.log_scale {
+                        let residual = curve_points(
+                            entry.profile,
+                            &curve.x,
+                            &curve.residual,
+                            settings,
+                            rank,
+                            max_intensity,
+                            RESIDUAL_OFFSET * max_intensity,
+                        );
+                        for p in &residual {
+                            data_min[1] = data_min[1].min(p[1]);
+                        }
+                        lines.push(
+                            Line::new("residual", PlotPoints::new(residual))
+                                .color(Color32::GRAY)
+                                .width(1.0)
+                                // Its height is shifted: the hover value would be misleading.
+                                .allow_hover(false),
+                        );
+                    }
+                }
             }
             Err(e) => outcome.skipped.push((entry.profile.name().to_owned(), e)),
         }
@@ -386,6 +458,11 @@ pub fn show_plot(
         });
     }
     outcome
+}
+
+/// Colour of the fitted curves: the text colour, which contrasts with both themes.
+fn fit_color(ui: &egui::Ui) -> Color32 {
+    ui.visuals().strong_text_color()
 }
 
 /// One bar on screen.

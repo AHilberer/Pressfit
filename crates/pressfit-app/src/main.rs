@@ -8,6 +8,7 @@
 
 mod app;
 mod crystals;
+mod fitting;
 mod loading;
 mod plot;
 mod prefs;

@@ -265,6 +265,11 @@ pub enum FileRequest {
         /// Suggested file name.
         file_name: String,
     },
+    /// Save the table of the peak fits as CSV.
+    SaveFitTable {
+        /// Suggested file name.
+        file_name: String,
+    },
 }
 
 /// Native file dialog run on a background thread so the window keeps repainting.
@@ -303,6 +308,13 @@ impl FilePicker {
                     .add_filter("All files", &["*"])
                     .pick_files()
                     .unwrap_or_default(),
+                FileRequest::SaveFitTable { file_name } => dialog
+                    .set_title("Export fit table")
+                    .add_filter("Comma-separated values (.csv)", &["csv"])
+                    .set_file_name(file_name)
+                    .save_file()
+                    .into_iter()
+                    .collect(),
                 FileRequest::SaveCif { file_name, .. } => dialog
                     .set_title("Export crystal structure")
                     .add_filter("Crystallographic Information File (.cif)", &["cif"])

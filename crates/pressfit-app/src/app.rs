@@ -15,6 +15,7 @@ use crate::crystals::{
     self, COARSE_FACTOR, CRYSTAL_PALETTE, FINE_STEP, LibraryAction, LibraryWindow, SessionCrystal,
     StructureEditor,
 };
+use crate::fitting::{self, FitAction, FitInput, FitJob, FitSession, FitSettings};
 use crate::loading::WavelengthUnit;
 use crate::loading::{self, DialogAction, FilePicker, FileRequest, MissingInfoDialog, PendingFile};
 use crate::plot::{
@@ -92,6 +93,11 @@ pub struct PressfitApp {
     line_drag: Option<LineDrag>,
     /// Crystal line under the pointer at the previous frame.
     hovered_line: Option<LineHit>,
+    fit_settings: FitSettings,
+    /// Last peak fits and refinement.
+    fit_session: Option<FitSession>,
+    fit_job: FitJob,
+    show_fit_panel: bool,
     /// The left button went down over a line of the active crystal and is still held: the
     /// gesture grabs the line even if the pointer leaves it before the drag is recognised.
     pressed_on_line: bool,
@@ -128,6 +134,10 @@ impl PressfitApp {
             line_drag: None,
             hovered_line: None,
             pressed_on_line: false,
+            fit_settings: FitSettings::default(),
+            fit_session: None,
+            fit_job: FitJob::default(),
+            show_fit_panel: false,
         }
     }
 
@@ -270,6 +280,15 @@ impl PressfitApp {
             return;
         }
         self.crystals.remove(index);
+        match self.fit_session.as_ref().map(|s| s.crystal) {
+            Some(c) if c == index => self.fit_session = None,
+            Some(c) if c > index => {
+                if let Some(session) = &mut self.fit_session {
+                    session.crystal -= 1;
+                }
+            }
+            _ => {}
+        }
         let active = match self.active_crystal {
             Some(a) if a == index => index
                 .checked_sub(1)
@@ -488,6 +507,264 @@ impl PressfitApp {
                     self.export_cif(crystal, path);
                 }
             }
+            FileRequest::SaveFitTable { .. } => {
+                if let Some(path) = files.first() {
+                    self.export_fit_table(path);
+                }
+            }
+        }
+    }
+
+    /// Why the active crystal cannot be fitted on the selected profile, if it cannot.
+    fn fit_blocker(&self) -> Option<&'static str> {
+        if self.selected_profile().is_none() {
+            Some("Select a profile")
+        } else if self.active_crystal.is_none() {
+            Some("Add or select a crystal")
+        } else {
+            None
+        }
+    }
+
+    /// Fits the ticked lines of the active crystal on the selected profile, in the background.
+    fn start_fit(&mut self, ctx: &egui::Context) {
+        if self.fit_blocker().is_some() || self.fit_job.is_running() {
+            return;
+        }
+        let (Some(profile_index), Some(crystal_index)) = (self.selected, self.active_crystal)
+        else {
+            return;
+        };
+        let profile = &self.profiles[profile_index].profile;
+        let session = &self.crystals[crystal_index];
+        let (first, last) = profile.x_range();
+        let to_d = |x| convert(x, profile.axis(), Axis::DSpacing, profile.wavelength()).ok();
+        let (Some(a), Some(b)) = (to_d(first), to_d(last)) else {
+            self.status = Some((
+                StatusKind::Error,
+                "The profile range cannot be converted to d-spacings".to_owned(),
+            ));
+            return;
+        };
+        let lines = match session.line_list(a.min(b), a.max(b).min(50.0)) {
+            Ok(lines) => lines,
+            Err(e) => {
+                self.status = Some((StatusKind::Error, e.to_string()));
+                return;
+            }
+        };
+        let lines: Vec<(String, Hkl, f64)> = lines
+            .into_iter()
+            .map(|l| (l.label, l.hkl, l.d_spacing))
+            .collect();
+        let rows = fitting::rows_for_lines(
+            &lines,
+            &session.excluded,
+            (first, last),
+            profile.axis(),
+            profile.wavelength(),
+        );
+        if rows.is_empty() {
+            self.status = Some((
+                StatusKind::Warning,
+                format!("No line of {} on this profile", session.crystal.name),
+            ));
+            return;
+        }
+        let input = FitInput {
+            profile: profile_index,
+            crystal: crystal_index,
+            x: profile.x().to_vec(),
+            y: profile.y().to_vec(),
+            axis: profile.axis(),
+            wavelength: profile.wavelength(),
+            rows,
+            settings: self.fit_settings.peak_settings(profile.axis()),
+            start_cell: *session.crystal.cell(),
+            constraints: *session.crystal.group().constraints(),
+            weighting: self.fit_settings.weighting,
+        };
+        self.fit_job.start(ctx, input);
+        self.show_fit_panel = true;
+        self.status = Some((StatusKind::Info, "Fitting…".to_owned()));
+    }
+
+    /// Takes the result of a finished fit.
+    fn finish_fit(&mut self, session: FitSession) {
+        let fitted = session.rows.iter().filter(|r| r.fitted().is_some()).count();
+        let failed = session
+            .rows
+            .iter()
+            .filter(|r| matches!(r.fit, Some(Err(_))))
+            .count();
+        let name = self
+            .crystals
+            .get(session.crystal)
+            .map_or_else(String::new, |c| c.crystal.name.clone());
+        let mut text = format!("{name}: {fitted} line(s) fitted");
+        if failed > 0 {
+            text.push_str(&format!(", {failed} failed"));
+        }
+        let kind = match &session.refinement {
+            Some(Ok(refinement)) => {
+                text.push_str(&format!(
+                    "; V = {:.4} ± {:.4} Å³",
+                    refinement.cell.volume(),
+                    refinement.volume_error
+                ));
+                if failed > 0 {
+                    StatusKind::Warning
+                } else {
+                    StatusKind::Info
+                }
+            }
+            Some(Err(e)) => {
+                text.push_str(&format!("; refinement: {e}"));
+                StatusKind::Warning
+            }
+            None => StatusKind::Warning,
+        };
+        self.status = Some((kind, text));
+        self.fit_session = Some(session);
+    }
+
+    fn handle_fit_action(&mut self, ctx: &egui::Context, action: FitAction) {
+        match action {
+            FitAction::Fit => self.start_fit(ctx),
+            FitAction::Toggled(index) => {
+                let Some(session) = &mut self.fit_session else {
+                    return;
+                };
+                if let (Some(row), Some(crystal)) = (
+                    session.rows.get(index),
+                    self.crystals.get_mut(session.crystal),
+                ) {
+                    if row.checked {
+                        crystal.excluded.remove(&row.label);
+                    } else {
+                        crystal.excluded.insert(row.label.clone());
+                    }
+                }
+                session.refine();
+            }
+            FitAction::Reweighted => {
+                if let Some(session) = &mut self.fit_session {
+                    session.weighting = self.fit_settings.weighting;
+                    session.refine();
+                }
+            }
+            FitAction::ApplyCell => {
+                let Some(session) = &self.fit_session else {
+                    return;
+                };
+                let Some(cell) = session.refined_cell().map(|r| r.cell) else {
+                    return;
+                };
+                if let Some(crystal) = self.crystals.get_mut(session.crystal) {
+                    match crystal.set_cell(cell) {
+                        Ok(()) => {
+                            crystal.last_refined = Some(cell);
+                            self.status = Some((
+                                StatusKind::Info,
+                                format!("Refined cell applied to {}", crystal.crystal.name),
+                            ));
+                        }
+                        Err(e) => self.status = Some((StatusKind::Error, e.to_string())),
+                    }
+                }
+            }
+            FitAction::Copy => {
+                if let Some(text) = self.fit_table_text('\t') {
+                    ctx.copy_text(text);
+                    self.status = Some((StatusKind::Info, "Fit table copied".to_owned()));
+                }
+            }
+            FitAction::Export => {
+                let name = self
+                    .fit_session
+                    .as_ref()
+                    .and_then(|s| self.crystals.get(s.crystal))
+                    .map_or("fit".to_owned(), |c| c.crystal.name.clone());
+                let stem: String = name
+                    .chars()
+                    .map(|c| {
+                        if c.is_alphanumeric() || c == '-' {
+                            c
+                        } else {
+                            '_'
+                        }
+                    })
+                    .collect();
+                self.file_picker.open(
+                    ctx,
+                    self.last_dir.clone(),
+                    FileRequest::SaveFitTable {
+                        file_name: format!("{stem}_fit.csv"),
+                    },
+                );
+            }
+        }
+    }
+
+    /// Current cell of the crystal of the fit session.
+    fn fit_cell(&self) -> Option<pressfit_cryst::UnitCell> {
+        let session = self.fit_session.as_ref()?;
+        self.crystals
+            .get(session.crystal)
+            .map(|c| *c.crystal.cell())
+    }
+
+    fn fit_table_text(&self, separator: char) -> Option<String> {
+        let session = self.fit_session.as_ref()?;
+        let cell = self.fit_cell().unwrap_or(session.start_cell);
+        let table = session.table(&cell, separator);
+        Some(
+            table
+                .iter()
+                .map(|row| row.join(&separator.to_string()))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+    }
+
+    fn export_fit_table(&mut self, path: &Path) {
+        let Some(session) = &self.fit_session else {
+            return;
+        };
+        let cell = self.fit_cell().unwrap_or(session.start_cell);
+        let table = session.table(&cell, ',');
+        let header: Vec<&str> = table[0].iter().map(String::as_str).collect();
+        let result = std::fs::File::create(path).and_then(|file| {
+            pressfit_io::write_csv(
+                std::io::BufWriter::new(file),
+                &header,
+                table[1..].iter().cloned(),
+            )
+        });
+        self.status = Some(match result {
+            Ok(()) => (StatusKind::Info, format!("Saved {}", path.display())),
+            Err(e) => (StatusKind::Error, format!("{}: {e}", path.display())),
+        });
+    }
+
+    fn fit_area(&mut self, ui: &mut egui::Ui) {
+        let blocker = self.fit_blocker();
+        let axis = self
+            .selected_profile()
+            .map_or(Axis::TwoTheta, Profile::axis);
+        let cell = self.fit_cell();
+        let running = self.fit_job.is_running();
+        let action = fitting::fit_panel(
+            ui,
+            &mut self.fit_settings,
+            self.fit_session.as_mut(),
+            cell.as_ref(),
+            axis,
+            running,
+            blocker,
+        );
+        if let Some(action) = action {
+            self.handle_fit_action(ui.ctx(), action);
         }
     }
 
@@ -552,8 +829,14 @@ impl PressfitApp {
         if ui.input_mut(|i| i.consume_shortcut(&LIBRARY)) {
             self.library_window.show_window();
         }
+        if ui.input_mut(|i| i.consume_shortcut(&fitting::FIT)) {
+            self.start_fit(ui.ctx());
+        }
         if let Some((request, files)) = self.file_picker.poll() {
             self.handle_file_answer(request, files);
+        }
+        if let Some(session) = self.fit_job.poll() {
+            self.finish_fit(session);
         }
         let dropped: Vec<PathBuf> = ui.input(|i| {
             i.raw
@@ -584,6 +867,13 @@ impl PressfitApp {
                 .default_size(260.0)
                 .min_size(200.0)
                 .show(ui, |ui| self.inspector_panel(ui));
+        }
+        if self.show_fit_panel {
+            egui::Panel::bottom("fit_panel")
+                .resizable(true)
+                .default_size(250.0)
+                .min_size(120.0)
+                .show(ui, |ui| self.fit_area(ui));
         }
         egui::CentralPanel::default().show(ui, |ui| self.plot_area(ui));
 
@@ -639,6 +929,7 @@ impl PressfitApp {
             ui.menu_button("View", |ui| {
                 ui.checkbox(&mut self.show_profiles, "Profiles panel");
                 ui.checkbox(&mut self.show_inspector, "Inspector panel");
+                ui.checkbox(&mut self.show_fit_panel, "Fit panel");
                 ui.separator();
                 ui.label("Theme");
                 egui::widgets::global_theme_preference_buttons(ui);
@@ -1057,6 +1348,11 @@ impl PressfitApp {
                 color: e.color,
                 visible: e.visible,
                 selected: self.selected == Some(i),
+                fit: self
+                    .fit_session
+                    .as_ref()
+                    .filter(|s| s.profile == i)
+                    .map(|s| s.curves.as_slice()),
             })
             .collect();
         let reset = self.drawn_axis != Some(self.plot.axis);
@@ -1615,6 +1911,77 @@ mod tests {
         assert!(harness.state().library_window.open && harness.state().structure_editor.open);
     }
 
+    /// Waits for the background fit and takes its result.
+    fn wait_for_fit(app: &mut PressfitApp) {
+        for _ in 0..2000 {
+            if let Some(session) = app.fit_job.poll() {
+                app.finish_fit(session);
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("the fit did not finish");
+    }
+
+    /// T4.5: fit Au on `gold_dioptas.xy` from the hand-adjusted cell, leave 511 + 333 out as in
+    /// the PDIndexer reference, apply the refined cell.
+    #[test]
+    fn fit_panel_workflow() {
+        let ctx = egui::Context::default();
+        let mut app = PressfitApp::new(&ctx);
+        app.load_files(&[corpus("gold_dioptas.xy")]);
+        assert!(app.fit_blocker().is_some());
+        add_from_library(&mut app, "Au");
+        app.crystals[0]
+            .set_cell(pressfit_cryst::UnitCell::cubic(3.977).unwrap())
+            .unwrap();
+        app.start_fit(&ctx);
+        assert!(app.show_fit_panel && app.fit_job.is_running());
+        wait_for_fit(&mut app);
+        let session = app.fit_session.as_ref().unwrap();
+        assert_eq!(session.rows.len(), 10);
+        assert_eq!(session.rows[9].label, "511 + 333");
+        assert!(session.rows.iter().all(|r| r.fitted().is_some()));
+        assert_eq!(session.curves.len(), 10);
+
+        // Untick 511 + 333: refinement on the 9 lines of the PDIndexer reference.
+        app.fit_session.as_mut().unwrap().rows[9].checked = false;
+        app.handle_fit_action(&ctx, FitAction::Toggled(9));
+        assert!(app.crystals[0].excluded.contains("511 + 333"));
+        let refined = app
+            .fit_session
+            .as_ref()
+            .unwrap()
+            .refined_cell()
+            .unwrap()
+            .cell;
+        approx::assert_relative_eq!(refined.a(), 3.976359, epsilon = 2e-6);
+        assert!(app.status.as_ref().unwrap().1.contains("10 line(s) fitted"));
+
+        app.handle_fit_action(&ctx, FitAction::ApplyCell);
+        assert_eq!(*app.crystals[0].crystal.cell(), refined);
+        assert_eq!(app.crystals[0].last_refined, Some(refined));
+        let text = app.fit_table_text('\t').unwrap();
+        assert_eq!(text.lines().count(), 11);
+        assert!(
+            text.lines()
+                .nth(10)
+                .unwrap()
+                .starts_with("false\t511 + 333")
+        );
+
+        // The next fit keeps 511 + 333 out.
+        app.start_fit(&ctx);
+        wait_for_fit(&mut app);
+        let session = app.fit_session.as_ref().unwrap();
+        assert!(!session.rows[9].checked && session.rows[9].fit.is_none());
+        run_frames(&mut app);
+        for log_scale in [true, false] {
+            app.plot.log_scale = log_scale;
+            run_frames(&mut app);
+        }
+    }
+
     #[test]
     fn cif_export_round_trip() {
         let mut app = PressfitApp::new(&egui::Context::default());
@@ -1682,6 +2049,12 @@ mod tests {
                         if let Some(au) = app.active_mut() {
                             let cell = au.crystal.cell().scaled(0.9751).unwrap();
                             au.set_cell(cell).unwrap();
+                        }
+                        if name == "light" {
+                            // Fit panel with the results of a fit of the selected profile.
+                            app.selected = Some(0);
+                            app.start_fit(ui.ctx());
+                            wait_for_fit(&mut app);
                         }
                         if windows {
                             // Re active, with its structure editor and the library open.
