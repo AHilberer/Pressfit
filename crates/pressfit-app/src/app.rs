@@ -881,14 +881,15 @@ impl PressfitApp {
                 let Some(session) = &mut self.fit_session else {
                     return;
                 };
-                if let (Some(row), Some(crystal)) = (
-                    session.rows.get(index),
-                    self.crystals.get_mut(session.crystal),
-                ) {
-                    if row.checked {
-                        crystal.excluded.remove(&row.label);
-                    } else {
-                        crystal.excluded.insert(row.label.clone());
+                // Every row is synchronised: the header box ticks or unticks them all at once.
+                let _ = index;
+                if let Some(crystal) = self.crystals.get_mut(session.crystal) {
+                    for row in &session.rows {
+                        if row.checked {
+                            crystal.excluded.remove(&row.label);
+                        } else {
+                            crystal.excluded.insert(row.label.clone());
+                        }
                     }
                 }
                 session.refine();
@@ -1406,7 +1407,23 @@ impl PressfitApp {
 
     fn profiles_panel(&mut self, ui: &mut egui::Ui) {
         let half = ui.available_height() * 0.45;
-        ui.heading("Profiles");
+        ui.horizontal(|ui| {
+            if !self.profiles.is_empty() {
+                let visible = self.profiles.iter().filter(|e| e.visible).count();
+                let mut all = visible == self.profiles.len();
+                let partial = visible > 0 && !all;
+                if ui
+                    .add(egui::Checkbox::without_text(&mut all).indeterminate(partial))
+                    .on_hover_text("Show or hide every profile")
+                    .clicked()
+                {
+                    for entry in &mut self.profiles {
+                        entry.visible = all;
+                    }
+                }
+            }
+            ui.heading("Profiles");
+        });
         ui.separator();
         if self.profiles.is_empty() {
             ui.weak("No profile loaded.");
@@ -1419,6 +1436,7 @@ impl PressfitApp {
             .id_salt("profile_list")
             .max_height(half)
             .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = LIST_ROW_SPACING;
                 for (i, entry) in self.profiles.iter_mut().enumerate() {
                     ui.horizontal(|ui| {
                         ui.checkbox(&mut entry.visible, "")
@@ -1488,6 +1506,7 @@ impl PressfitApp {
         egui::ScrollArea::vertical()
             .id_salt("crystal_list")
             .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = LIST_ROW_SPACING;
                 for (i, session) in self.crystals.iter_mut().enumerate() {
                     ui.horizontal(|ui| {
                         ui.checkbox(&mut session.visible, "")
@@ -1879,6 +1898,9 @@ fn file_name(path: &Path) -> String {
         |n| n.to_string_lossy().into_owned(),
     )
 }
+
+/// Vertical gap between the rows of the profile and crystal lists (points).
+const LIST_ROW_SPACING: f32 = 0.0;
 
 /// `name` with every character other than letters, digits and '-' replaced by '_'.
 fn file_stem(name: &str) -> String {
@@ -2492,6 +2514,32 @@ mod tests {
         app.handle_series_action(&ctx, SeriesAction::Select(4));
         app.follow_series_selection();
         assert_eq!(app.fit_session.as_ref().unwrap().profile, 4);
+    }
+
+    /// The header box of the fit table ticks or unticks every line at once.
+    #[test]
+    fn all_lines_ticked_or_unticked() {
+        let ctx = egui::Context::default();
+        let mut app = PressfitApp::new(&ctx);
+        app.load_files(&[corpus("gold_dioptas.xy")]);
+        add_from_library(&mut app, "Au");
+        app.crystals[0]
+            .set_cell(pressfit_cryst::UnitCell::cubic(3.977).unwrap())
+            .unwrap();
+        app.start_fit(&ctx);
+        wait_for_fit(&mut app);
+        for row in &mut app.fit_session.as_mut().unwrap().rows {
+            row.checked = false;
+        }
+        app.handle_fit_action(&ctx, FitAction::Toggled(0));
+        assert_eq!(app.crystals[0].excluded.len(), 10);
+        assert!(app.fit_session.as_ref().unwrap().refinement.is_none());
+        for row in &mut app.fit_session.as_mut().unwrap().rows {
+            row.checked = true;
+        }
+        app.handle_fit_action(&ctx, FitAction::Toggled(0));
+        assert!(app.crystals[0].excluded.is_empty());
+        assert!(app.fit_session.as_ref().unwrap().refined_cell().is_some());
     }
 
     /// T4.5: fit Au on `gold_dioptas.xy` from the hand-adjusted cell, leave 511 + 333 out as in

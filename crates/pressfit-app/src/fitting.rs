@@ -607,8 +607,23 @@ fn lines_table(ui: &mut egui::Ui, session: &mut FitSession, cell: &UnitCell) -> 
                 .striped(true)
                 .spacing([14.0, 3.0])
                 .show(ui, |ui| {
+                    let checked = session.rows.iter().filter(|r| r.checked).count();
+                    let mut all = checked == session.rows.len();
+                    let partial = checked > 0 && !all;
+                    if ui
+                        .add(
+                            egui::Checkbox::new(&mut all, RichText::new("hkl").strong())
+                                .indeterminate(partial),
+                        )
+                        .on_hover_text("Use every line, or none")
+                        .clicked()
+                    {
+                        for row in &mut session.rows {
+                            row.checked = all;
+                        }
+                        toggled = Some(0);
+                    }
                     for header in [
-                        "hkl",
                         "Calc",
                         "Obs",
                         "± 1σ",
