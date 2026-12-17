@@ -482,6 +482,11 @@ impl PressfitApp {
         let reset = self.drawn_axis != Some(self.plot.axis);
         let outcome = plot::show_plot(ui, &entries, &self.plot, reset);
         self.drawn_axis = Some(self.plot.axis);
+        if outcome.reset_requested {
+            // Re-fit (with the default d range) at the next frame.
+            self.drawn_axis = None;
+            ui.ctx().request_repaint();
+        }
         self.pointer = outcome.pointer_x.zip(outcome.pointer_y);
         self.skipped = outcome
             .skipped

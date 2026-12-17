@@ -4,7 +4,7 @@
 //! drawing itself is a thin layer over `egui_plot`.
 
 use eframe::egui::{self, Color32};
-use egui_plot::{Line, Plot, PlotPoints};
+use egui_plot::{Line, Plot, PlotBounds, PlotPoints};
 use pressfit_core::axis::convert;
 use pressfit_core::{Axis, AxisError, Profile};
 
@@ -121,6 +121,77 @@ pub struct PlotOutcome {
     pub pointer_y: Option<f64>,
     /// Names of visible profiles that could not be drawn on the chosen axis, with the reason.
     pub skipped: Vec<(String, AxisError)>,
+    /// The user asked for the full view (right double-click): re-fit at the next frame.
+    pub reset_requested: bool,
+}
+
+/// Margin around the data in the widest view, as a fraction of the data range (same as the
+/// automatic view of `egui_plot`).
+const VIEW_MARGIN: f64 = 0.05;
+
+/// Keeps the view range `[low, high]` inside `[limit_low, limit_high]`: a view wider than the
+/// limit becomes the limit, a view sticking out on one side is shifted back inside.
+pub fn clamp_range(low: f64, high: f64, limit_low: f64, limit_high: f64) -> (f64, f64) {
+    let width = high - low;
+    let limit_width = limit_high - limit_low;
+    if !(limit_width > 0.0 && limit_width.is_finite()) {
+        (low, high)
+    } else if width >= limit_width {
+        (limit_low, limit_high)
+    } else if low < limit_low {
+        (limit_low, limit_low + width)
+    } else if high > limit_high {
+        (limit_high - width, limit_high)
+    } else {
+        (low, high)
+    }
+}
+
+/// The widest useful view: every drawn point plus a small margin. `None` without data.
+fn view_limit(min: [f64; 2], max: [f64; 2]) -> Option<PlotBounds> {
+    let ok = (0..2).all(|i| min[i].is_finite() && max[i].is_finite() && max[i] >= min[i]);
+    ok.then(|| {
+        let margin = |i: usize| (max[i] - min[i]) * VIEW_MARGIN;
+        PlotBounds::from_min_max(
+            [min[0] - margin(0), min[1] - margin(1)],
+            [max[0] + margin(0), max[1] + margin(1)],
+        )
+    })
+}
+
+/// Zoom factor per point of mouse-wheel scroll (one wheel notch is about 50 points).
+const WHEEL_ZOOM_PER_POINT: f32 = 0.003;
+
+/// What a mouse gesture over the plot does, following Dioptas.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ViewAction {
+    /// Scale both axes by this factor around the pointer (> 1 zooms in).
+    ZoomAroundPointer(f32),
+    /// Return to the full view.
+    Reset,
+}
+
+/// Translates this frame's gestures into a view change.
+///
+/// Left drag draws a zoom rectangle and middle drag pans (both handled by `egui_plot`); here:
+/// right double-click returns to the full view, right click zooms out by 2 around the pointer,
+/// the wheel zooms around the pointer.
+pub fn view_action(
+    right_clicked: bool,
+    right_double_clicked: bool,
+    scroll: f32,
+) -> Option<ViewAction> {
+    if right_double_clicked {
+        Some(ViewAction::Reset)
+    } else if right_clicked {
+        Some(ViewAction::ZoomAroundPointer(0.5))
+    } else if scroll != 0.0 {
+        Some(ViewAction::ZoomAroundPointer(
+            (scroll * WHEEL_ZOOM_PER_POINT).exp(),
+        ))
+    } else {
+        None
+    }
 }
 
 /// Draws the plot filling `ui`. `reset` re-fits the view to the data (e.g. after an axis
@@ -139,13 +210,15 @@ pub fn show_plot(
 
     let mut outcome = PlotOutcome::default();
     let mut lines = Vec::new();
-    let (mut x_min, mut x_max) = (f64::INFINITY, f64::NEG_INFINITY);
+    let (mut data_min, mut data_max) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
     for (rank, entry) in visible.iter().enumerate() {
         match series_points(entry.profile, settings, rank, max_intensity) {
             Ok(points) => {
                 for p in &points {
-                    x_min = x_min.min(p[0]);
-                    x_max = x_max.max(p[0]);
+                    for i in 0..2 {
+                        data_min[i] = data_min[i].min(p[i]);
+                        data_max[i] = data_max[i].max(p[i]);
+                    }
                 }
                 let width = if entry.selected { 2.0 } else { 1.2 };
                 lines.push(
@@ -167,8 +240,15 @@ pub fn show_plot(
     let mut plot = Plot::new("profile_plot")
         .x_axis_label(settings.axis.label())
         .y_axis_label(y_label)
-        .label_formatter(move |hover| hover_label(hover, log_scale));
-    if let Some((low, high)) = default_x_range(settings.axis, x_min, x_max) {
+        .label_formatter(move |hover| hover_label(hover, log_scale))
+        // Dioptas-like mouse: left drag = zoom rectangle, middle drag = pan; the wheel and the
+        // right button are handled below.
+        .boxed_zoom_pointer_button(egui::PointerButton::Primary)
+        .pan_pointer_button(egui::PointerButton::Middle)
+        .allow_scroll(false)
+        .allow_zoom(false)
+        .allow_double_click_reset(true);
+    if let Some((low, high)) = default_x_range(settings.axis, data_min[0], data_max[0]) {
         plot = plot.default_x_bounds(low, high);
     }
     if reset {
@@ -178,10 +258,55 @@ pub fn show_plot(
         for line in lines {
             plot_ui.add(line);
         }
-        plot_ui.pointer_coordinate()
+        let response = plot_ui.response().clone();
+        let scroll = if response.hovered() {
+            plot_ui.ctx().input(|i| i.smooth_scroll_delta.y)
+        } else {
+            0.0
+        };
+        let action = view_action(
+            response.clicked_by(egui::PointerButton::Secondary),
+            response.double_clicked_by(egui::PointerButton::Secondary),
+            scroll,
+        );
+        // Zoom, then keep the view within the data (no zooming or panning out beyond the point
+        // where every curve is visible). Skipped while the view is being re-fitted.
+        let refitting = reset || plot_ui.auto_bounds().any();
+        let mut bounds = plot_ui.plot_bounds();
+        if let (Some(ViewAction::ZoomAroundPointer(factor)), Some(center)) =
+            (action, plot_ui.pointer_coordinate())
+        {
+            bounds.zoom(egui::vec2(factor, factor), center);
+        }
+        if let Some(limit) =
+            view_limit(data_min, data_max).filter(|_| !refitting || action.is_some())
+        {
+            let x = clamp_range(
+                bounds.min()[0],
+                bounds.max()[0],
+                limit.min()[0],
+                limit.max()[0],
+            );
+            let y = clamp_range(
+                bounds.min()[1],
+                bounds.max()[1],
+                limit.min()[1],
+                limit.max()[1],
+            );
+            bounds = PlotBounds::from_min_max([x.0, y.0], [x.1, y.1]);
+        }
+        if bounds != plot_ui.plot_bounds() && !reset {
+            plot_ui.set_plot_bounds(bounds);
+        }
+        (
+            plot_ui.pointer_coordinate(),
+            action == Some(ViewAction::Reset),
+        )
     });
+    let (pointer, reset_requested) = response.inner;
+    outcome.reset_requested = reset_requested;
     if response.response.hovered()
-        && let Some(point) = response.inner
+        && let Some(point) = pointer
     {
         outcome.pointer_x = Some(point.x);
         outcome.pointer_y = Some(if log_scale {
@@ -275,6 +400,42 @@ mod tests {
         assert_eq!(default_x_range(Axis::DSpacing, 0.8, 4.0), None);
         assert_eq!(default_x_range(Axis::DSpacing, 12.0, 40.0), None);
         assert_eq!(default_x_range(Axis::TwoTheta, 0.1, 30.0), None);
+    }
+
+    #[test]
+    fn view_never_goes_beyond_the_data() {
+        // Inside: unchanged.
+        assert_eq!(clamp_range(2.0, 4.0, 0.0, 10.0), (2.0, 4.0));
+        // Wider than the data: the full data range.
+        assert_eq!(clamp_range(-5.0, 20.0, 0.0, 10.0), (0.0, 10.0));
+        // Sticking out on one side: shifted back, width kept.
+        assert_eq!(clamp_range(-1.0, 3.0, 0.0, 10.0), (0.0, 4.0));
+        assert_eq!(clamp_range(8.0, 12.0, 0.0, 10.0), (6.0, 10.0));
+        // Degenerate limit (flat data): no constraint.
+        assert_eq!(clamp_range(-1.0, 1.0, 5.0, 5.0), (-1.0, 1.0));
+
+        let limit = view_limit([0.0, -1.0], [10.0, 1.0]).unwrap();
+        assert_eq!(limit.min(), [-0.5, -1.1]);
+        assert_eq!(limit.max(), [10.5, 1.1]);
+        assert!(view_limit([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]).is_none());
+    }
+
+    #[test]
+    fn mouse_gestures_follow_dioptas() {
+        assert_eq!(view_action(true, true, 0.0), Some(ViewAction::Reset));
+        assert_eq!(
+            view_action(true, false, 0.0),
+            Some(ViewAction::ZoomAroundPointer(0.5))
+        );
+        match view_action(false, false, 50.0) {
+            Some(ViewAction::ZoomAroundPointer(f)) => assert!(f > 1.0, "wheel up zooms in"),
+            other => panic!("unexpected {other:?}"),
+        }
+        match view_action(false, false, -50.0) {
+            Some(ViewAction::ZoomAroundPointer(f)) => assert!(f < 1.0, "wheel down zooms out"),
+            other => panic!("unexpected {other:?}"),
+        }
+        assert_eq!(view_action(false, false, 0.0), None);
     }
 
     #[test]

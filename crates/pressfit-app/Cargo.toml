@@ -22,6 +22,9 @@ egui_plot.workspace = true
 rfd.workspace = true
 anyhow.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+winit.workspace = true
+
 [dev-dependencies]
 approx.workspace = true
 egui_kittest = { workspace = true, features = ["wgpu", "snapshot"] }
