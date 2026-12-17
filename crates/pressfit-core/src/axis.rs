@@ -34,6 +34,20 @@ pub enum AxisError {
     },
 }
 
+/// h·c in keV·Å (CODATA 2018, exact SI values), to convert between photon energy and wavelength.
+pub const HC_KEV_ANGSTROM: f64 = 12.398_419_843_320_026;
+
+/// Wavelength (Å) of a photon of `energy` keV: λ = hc / E. `None` unless the energy is positive
+/// and finite.
+pub fn wavelength_from_energy(energy: f64) -> Option<f64> {
+    (energy.is_finite() && energy > 0.0).then(|| HC_KEV_ANGSTROM / energy)
+}
+
+/// Photon energy (keV) of a wavelength in Å: E = hc / λ. `None` unless λ is positive and finite.
+pub fn energy_from_wavelength(wavelength: f64) -> Option<f64> {
+    valid_wavelength(wavelength).then(|| HC_KEV_ANGSTROM / wavelength)
+}
+
 /// d-spacing (Å) of a reflection at `two_theta` (degrees), by Bragg's law.
 ///
 /// Returns `None` unless 0 < 2θ ≤ 180° and λ is positive and finite.
@@ -176,6 +190,24 @@ mod tests {
             let two_theta = two_theta_from_d(d, LAMBDA).unwrap();
             assert_relative_eq!(two_theta, expected, epsilon = 1e-5);
         }
+    }
+
+    #[test]
+    fn energy_wavelength_conversion() {
+        // Cu Kα1 (Hölzer et al. 1997): 8.047823 keV ↔ 1.5405929 Å.
+        assert_relative_eq!(
+            wavelength_from_energy(8.047823).unwrap(),
+            1.5405929,
+            epsilon = 1e-6
+        );
+        // Corpus wavelength 0.3738 Å ↔ 33.1686 keV.
+        assert_relative_eq!(
+            energy_from_wavelength(LAMBDA).unwrap(),
+            33.1686,
+            epsilon = 1e-4
+        );
+        assert_eq!(wavelength_from_energy(0.0), None);
+        assert_eq!(energy_from_wavelength(-1.0), None);
     }
 
     #[test]

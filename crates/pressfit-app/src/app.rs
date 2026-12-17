@@ -2,20 +2,32 @@
 //!
 //! The window only holds interface state and calls the library crates; no science lives here.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Align, Key, KeyboardShortcut, Layout, Modifiers, RichText};
 use pressfit_core::{Axis, Profile};
 
+use crate::loading::{self, DialogAction, FilePicker, MissingInfoDialog, PendingFile};
 use crate::plot::{self, PALETTE, PlotEntry, PlotSettings, Readout};
 
 const QUIT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Q);
+const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
 
 /// Severity of the message shown in the status bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StatusKind {
     Info,
+    Warning,
     Error,
+}
+
+/// Outcome of loading a batch of files, summarised in the status bar.
+#[derive(Default)]
+struct LoadReport {
+    loaded: usize,
+    warnings: Vec<String>,
+    errors: Vec<String>,
 }
 
 /// A profile in the session, with how it is drawn.
@@ -39,6 +51,12 @@ pub struct PressfitApp {
     show_profiles: bool,
     show_inspector: bool,
     status: Option<(StatusKind, String)>,
+    file_picker: FilePicker,
+    /// Files waiting for the user to give their axis and/or wavelength.
+    pending: VecDeque<PendingFile>,
+    missing_info: MissingInfoDialog,
+    /// Folder of the last loaded file, where the file dialog opens.
+    last_dir: Option<PathBuf>,
 }
 
 impl PressfitApp {
@@ -58,31 +76,120 @@ impl PressfitApp {
             show_profiles: true,
             show_inspector: true,
             status: None,
+            file_picker: FilePicker::default(),
+            pending: VecDeque::new(),
+            missing_info: MissingInfoDialog::default(),
+            last_dir: None,
         }
     }
 
-    /// Reads `.xy` files and adds them to the profile list. Failures go to the status bar.
+    /// Reads `.xy` files. Complete files are added at once; files lacking their axis or
+    /// wavelength wait for the "missing information" dialog. Results go to the status bar.
     pub fn load_files(&mut self, paths: &[PathBuf]) {
-        let mut errors = Vec::new();
+        if paths.is_empty() {
+            return;
+        }
+        let mut report = LoadReport::default();
         for path in paths {
-            match pressfit_io::read_xy(path) {
-                Ok(profile) => {
-                    let color = PALETTE[self.profiles.len() % PALETTE.len()];
-                    self.profiles.push(LoadedProfile {
-                        profile,
-                        color,
-                        visible: true,
-                    });
-                    self.selected = Some(self.profiles.len() - 1);
+            match pressfit_io::read_xy_data(path) {
+                Ok(data) => {
+                    report.warnings.extend(
+                        data.warnings
+                            .iter()
+                            .map(|w| format!("{}: {w}", file_name(path))),
+                    );
+                    if loading::is_complete(&data) {
+                        // Axis and wavelength come from the file; the fallbacks are unused.
+                        let result = loading::complete(path, data, Axis::TwoTheta, None);
+                        self.add_result(path, result, &mut report);
+                    } else {
+                        self.pending.push_back(PendingFile {
+                            path: path.clone(),
+                            data,
+                        });
+                    }
                 }
-                Err(e) => errors.push(format!("{}: {e}", file_name(path))),
+                Err(e) => report.errors.push(format!("{}: {e}", file_name(path))),
             }
         }
-        self.status = match (errors.is_empty(), paths.len()) {
-            (_, 0) => self.status.take(),
-            (true, n) => Some((StatusKind::Info, format!("Loaded {n} profile(s)"))),
-            (false, _) => Some((StatusKind::Error, errors.join("; "))),
+        self.report(report);
+    }
+
+    fn add_result(
+        &mut self,
+        path: &Path,
+        result: Result<Profile, pressfit_io::XyError>,
+        report: &mut LoadReport,
+    ) {
+        match result {
+            Ok(profile) => {
+                report.warnings.extend(loading::sampling_warning(&profile));
+                if let Some(w) = profile.wavelength() {
+                    self.missing_info.remember_wavelength(w);
+                }
+                self.last_dir = path.parent().map(Path::to_path_buf);
+                let color = PALETTE[self.profiles.len() % PALETTE.len()];
+                self.profiles.push(LoadedProfile {
+                    profile,
+                    color,
+                    visible: true,
+                });
+                self.selected = Some(self.profiles.len() - 1);
+                report.loaded += 1;
+            }
+            Err(e) => report.errors.push(format!("{}: {e}", file_name(path))),
+        }
+    }
+
+    fn report(&mut self, report: LoadReport) {
+        let mut parts = Vec::new();
+        if report.loaded > 0 {
+            parts.push(format!("Loaded {} profile(s)", report.loaded));
+        }
+        if !self.pending.is_empty() {
+            parts.push(format!("{} file(s) need information", self.pending.len()));
+        }
+        parts.extend(report.errors.iter().cloned());
+        parts.extend(report.warnings.iter().cloned());
+        let kind = if !report.errors.is_empty() {
+            StatusKind::Error
+        } else if !report.warnings.is_empty() {
+            StatusKind::Warning
+        } else {
+            StatusKind::Info
         };
+        if !parts.is_empty() {
+            self.status = Some((kind, parts.join("  ·  ")));
+        }
+    }
+
+    /// Applies the decision taken in the "missing information" dialog.
+    fn handle_dialog(&mut self, action: DialogAction) {
+        let mut report = LoadReport::default();
+        match action {
+            DialogAction::Load {
+                axis,
+                wavelength,
+                all,
+            } => {
+                let count = if all { self.pending.len() } else { 1 };
+                for file in self.pending.drain(..count).collect::<Vec<_>>() {
+                    let result = loading::complete(&file.path, file.data, axis, wavelength);
+                    self.add_result(&file.path, result, &mut report);
+                }
+            }
+            DialogAction::Skip => {
+                self.pending.pop_front();
+            }
+            DialogAction::CancelAll => self.pending.clear(),
+        }
+        self.missing_info.apply_to_all = false;
+        self.report(report);
+    }
+
+    /// Opens the native file dialog (on a background thread).
+    fn open_dialog(&mut self, ctx: &egui::Context) {
+        self.file_picker.open(ctx, self.last_dir.clone());
     }
 
     fn selected_profile(&self) -> Option<&Profile> {
@@ -104,6 +211,20 @@ impl PressfitApp {
         if ui.input_mut(|i| i.consume_shortcut(&QUIT)) {
             ui.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+        if ui.input_mut(|i| i.consume_shortcut(&OPEN)) {
+            self.open_dialog(ui.ctx());
+        }
+        if let Some(files) = self.file_picker.poll() {
+            self.load_files(&files);
+        }
+        let dropped: Vec<PathBuf> = ui.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .collect()
+        });
+        self.load_files(&dropped);
 
         egui::Panel::top("menu_bar").show(ui, |ui| self.menu_bar(ui));
         egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
@@ -123,13 +244,21 @@ impl PressfitApp {
                 .show(ui, |ui| self.inspector_panel(ui));
         }
         egui::CentralPanel::default().show(ui, |ui| self.plot_area(ui));
+
+        if let Some(action) = self.missing_info.show(ui.ctx(), &self.pending) {
+            self.handle_dialog(action);
+        }
+        drop_overlay(ui.ctx());
     }
 
     fn menu_bar(&mut self, ui: &mut egui::Ui) {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("File", |ui| {
-                ui.add_enabled(false, egui::Button::new("Open…"))
-                    .on_disabled_hover_text("File dialog arrives in a later version");
+                let open =
+                    egui::Button::new("Open…").shortcut_text(ui.ctx().format_shortcut(&OPEN));
+                if ui.add_enabled(!self.file_picker.is_open(), open).clicked() {
+                    self.open_dialog(ui.ctx());
+                }
                 ui.separator();
                 if ui
                     .add(egui::Button::new("Quit").shortcut_text(ui.ctx().format_shortcut(&QUIT)))
@@ -192,7 +321,7 @@ impl PressfitApp {
         ui.separator();
         if self.profiles.is_empty() {
             ui.weak("No profile loaded.");
-            ui.weak("Start Pressfit with .xy files on the command line for now.");
+            ui.weak("File ▸ Open… or drop .xy files on the window.");
             return;
         }
         egui::ScrollArea::vertical().show(ui, |ui| {
@@ -263,7 +392,7 @@ impl PressfitApp {
     fn plot_area(&mut self, ui: &mut egui::Ui) {
         if self.profiles.is_empty() {
             ui.centered_and_justified(|ui| {
-                ui.weak("No profile loaded");
+                ui.weak("Open .xy files (Ctrl+O) or drop them here");
             });
             return;
         }
@@ -329,6 +458,9 @@ impl PressfitApp {
                 Some((StatusKind::Info, text)) => {
                     ui.label(text);
                 }
+                Some((StatusKind::Warning, text)) => {
+                    ui.colored_label(ui.visuals().warn_fg_color, text);
+                }
                 Some((StatusKind::Error, text)) => {
                     ui.colored_label(ui.visuals().error_fg_color, text);
                 }
@@ -347,6 +479,26 @@ impl eframe::App for PressfitApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.show(ui);
     }
+}
+
+/// Dims the window and shows a hint while files are dragged over it.
+fn drop_overlay(ctx: &egui::Context) {
+    if ctx.input(|i| i.raw.hovered_files.is_empty()) {
+        return;
+    }
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::unique("drop_overlay"),
+    ));
+    let rect = ctx.content_rect();
+    painter.rect_filled(rect, 0.0, egui::Color32::from_black_alpha(140));
+    painter.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        "Drop .xy files to load them",
+        egui::FontId::proportional(22.0),
+        egui::Color32::WHITE,
+    );
 }
 
 fn file_name(path: &Path) -> String {
@@ -418,6 +570,66 @@ mod tests {
         assert_eq!(app.readout_wavelength(), None);
     }
 
+    /// Writes bare two-column files (no axis, no wavelength) in a fresh temporary folder.
+    fn bare_files(tag: &str, count: usize) -> Vec<PathBuf> {
+        let dir = std::env::temp_dir().join(format!("pressfit-test-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        (0..count)
+            .map(|i| {
+                let path = dir.join(format!("bare_{i}.xy"));
+                std::fs::write(&path, "10 1\n10.01 2\n10.02 1\n").unwrap();
+                path
+            })
+            .collect()
+    }
+
+    #[test]
+    fn incomplete_files_wait_for_the_dialog() {
+        let mut app = PressfitApp::new(&egui::Context::default());
+        let files = bare_files("dialog", 3);
+        app.load_files(&files);
+        std::fs::remove_dir_all(files[0].parent().unwrap()).unwrap();
+        assert!(app.profiles.is_empty());
+        assert_eq!(app.pending.len(), 3);
+        assert!(
+            app.status
+                .as_ref()
+                .unwrap()
+                .1
+                .contains("3 file(s) need information")
+        );
+        run_frames(&mut app);
+
+        app.handle_dialog(DialogAction::Skip);
+        assert_eq!(app.pending.len(), 2);
+        app.handle_dialog(DialogAction::Load {
+            axis: Axis::TwoTheta,
+            wavelength: Some(0.3738),
+            all: true,
+        });
+        assert!(app.pending.is_empty());
+        assert_eq!(app.profiles.len(), 2);
+        assert_eq!(app.profiles[1].profile.wavelength(), Some(0.3738));
+        assert_eq!(app.missing_info.wavelength_text, "0.3738");
+
+        let files = bare_files("cancel", 2);
+        app.load_files(&files);
+        std::fs::remove_dir_all(files[0].parent().unwrap()).unwrap();
+        app.handle_dialog(DialogAction::CancelAll);
+        assert!(app.pending.is_empty());
+        assert_eq!(app.profiles.len(), 2);
+    }
+
+    #[test]
+    fn coarse_d_file_loads_with_a_warning() {
+        let mut app = PressfitApp::new(&egui::Context::default());
+        app.load_files(&[corpus("gold_pyFAI_d.xy")]);
+        assert_eq!(app.profiles.len(), 1);
+        let (kind, text) = app.status.as_ref().unwrap();
+        assert_eq!(*kind, StatusKind::Warning);
+        assert!(text.contains("coarse"));
+    }
+
     /// Renders the window with the gold corpus loaded, in light and dark themes, to PNG files.
     ///
     /// Needs a GPU (or a software Vulkan/GL driver), so it is not part of the normal test run:
@@ -432,8 +644,15 @@ mod tests {
         );
         std::fs::create_dir_all(&dir).unwrap();
         // Light theme: default view. Dark theme: d axis, log scale, offset, pointer over a peak.
-        for (theme, name) in [(egui::Theme::Light, "light"), (egui::Theme::Dark, "dark")] {
+        let bare = bare_files("preview", 2);
+        for (theme, name) in [
+            (egui::Theme::Light, "light"),
+            (egui::Theme::Dark, "dark"),
+            (egui::Theme::Light, "dialog"),
+        ] {
             let dark = theme == egui::Theme::Dark;
+            let dialog = name == "dialog";
+            let bare = bare.clone();
             let mut app = None;
             let mut harness = egui_kittest::Harness::builder()
                 .with_size([1280.0, 800.0])
@@ -449,6 +668,9 @@ mod tests {
                     let app = app.get_or_insert_with(|| {
                         let mut app = PressfitApp::new(ui.ctx());
                         app.load_files(&[corpus("gold_dioptas.xy"), corpus("gold_pyFAI.xy")]);
+                        if dialog {
+                            app.load_files(&bare);
+                        }
                         if dark {
                             app.plot = PlotSettings {
                                 axis: Axis::DSpacing,
