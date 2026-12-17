@@ -6,10 +6,12 @@
 
 pub mod axis;
 pub mod dual;
+pub mod fit;
 pub mod peak;
 pub mod profile;
 
 pub use axis::AxisError;
+pub use fit::{FitError, FitOptions, FitOutcome, LeastSquares, levenberg_marquardt};
 pub use peak::{Background, BackgroundKind, Peak, PeakParameter, PeakShape};
 pub use profile::{Axis, Profile, ProfileError};
 

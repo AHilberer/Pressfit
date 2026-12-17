@@ -20,6 +20,8 @@ phasesmith-io = "=0.9.0"
 # Same version as phasesmith-io uses (no duplicate); only its space-group table is used.
 moyo = { version = "=0.15.0", default-features = false }
 thiserror = "2.0"
+# Same version as moyo uses (no duplicate): dense linear algebra of the fits.
+nalgebra = "0.35"
 approx = "0.7"
 proptest = "1.12"
 eframe = "0.38"
