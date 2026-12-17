@@ -376,6 +376,7 @@ pub enum FitAction {
     /// Fit the active crystal on every profile.
     FitSeries,
     CancelSeries,
+    ShowSeries,
 }
 
 /// State of the jobs and of the selection, for the settings row.
@@ -390,6 +391,8 @@ pub struct PanelState<'a> {
     pub can_fit_series: Option<&'a str>,
     /// Profiles done and total of the running series.
     pub series_progress: Option<(usize, usize)>,
+    /// A series has results.
+    pub has_series: bool,
 }
 
 /// Settings row, table and refined cell. `cell` is the current cell of the crystal (for the
@@ -562,6 +565,13 @@ fn series_controls(
             })
             .response
             .on_hover_text(settings.chaining.description());
+    }
+    if ui
+        .add_enabled(state.has_series, egui::Button::new("Series…"))
+        .on_hover_text("Results along the series: map, cell and lines against the profile number")
+        .clicked()
+    {
+        action = Some(FitAction::ShowSeries);
     }
     action
 }

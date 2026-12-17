@@ -24,6 +24,7 @@ use crate::plot::{
     Readout,
 };
 use crate::prefs::{self, Preferences};
+use crate::series::{SeriesAction, SeriesWindow};
 
 const QUIT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Q);
 const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
@@ -103,6 +104,7 @@ pub struct PressfitApp {
     /// Fits of the active crystal on every profile (sequential analysis).
     batch: Option<BatchRun>,
     batch_job: BatchJob,
+    series_window: SeriesWindow,
     /// The left button went down over a line of the active crystal and is still held: the
     /// gesture grabs the line even if the pointer leaves it before the drag is recognised.
     pressed_on_line: bool,
@@ -145,6 +147,7 @@ impl PressfitApp {
             show_fit_panel: false,
             batch: None,
             batch_job: BatchJob::default(),
+            series_window: SeriesWindow::default(),
         }
     }
 
@@ -597,6 +600,11 @@ impl PressfitApp {
                     self.export_fit_table(path);
                 }
             }
+            FileRequest::SaveSeries { .. } => {
+                if let Some(path) = files.first() {
+                    self.export_series(path);
+                }
+            }
         }
     }
 
@@ -751,7 +759,6 @@ impl PressfitApp {
             .enumerate()
             .map(|(index, entry)| BatchProfile {
                 profile: index,
-                name: entry.profile.name().to_owned(),
                 x: entry.profile.x().to_vec(),
                 y: entry.profile.y().to_vec(),
                 axis: entry.profile.axis(),
@@ -762,7 +769,7 @@ impl PressfitApp {
         self.batch = Some(BatchRun::new(
             crystal_index,
             settings.chaining,
-            profiles.len(),
+            (0..profiles.len()).collect(),
         ));
         self.batch_job.start(
             ctx,
@@ -867,6 +874,7 @@ impl PressfitApp {
             FitAction::Fit => self.start_fit(ctx),
             FitAction::FitSeries => self.start_series(ctx),
             FitAction::CancelSeries => self.batch_job.cancel(),
+            FitAction::ShowSeries => self.series_window.open = true,
             FitAction::Toggled(index) => {
                 let Some(session) = &mut self.fit_session else {
                     return;
@@ -923,16 +931,7 @@ impl PressfitApp {
                     .as_ref()
                     .and_then(|s| self.crystals.get(s.crystal))
                     .map_or("fit".to_owned(), |c| c.crystal.name.clone());
-                let stem: String = name
-                    .chars()
-                    .map(|c| {
-                        if c.is_alphanumeric() || c == '-' {
-                            c
-                        } else {
-                            '_'
-                        }
-                    })
-                    .collect();
+                let stem = file_stem(&name);
                 self.file_picker.open(
                     ctx,
                     self.last_dir.clone(),
@@ -963,6 +962,64 @@ impl PressfitApp {
                 .collect::<Vec<_>>()
                 .join("\n"),
         )
+    }
+
+    /// Names of the profiles of the series, in series order.
+    fn series_names(&self) -> Vec<String> {
+        self.batch.as_ref().map_or_else(Vec::new, |batch| {
+            batch
+                .profiles
+                .iter()
+                .map(|&i| {
+                    self.profiles
+                        .get(i)
+                        .map_or_else(String::new, |e| e.profile.name().to_owned())
+                })
+                .collect()
+        })
+    }
+
+    fn export_series(&mut self, path: &Path) {
+        let Some(batch) = &self.batch else {
+            return;
+        };
+        let table = crate::series::series_table(batch, &self.series_names());
+        let header: Vec<&str> = table[0].iter().map(String::as_str).collect();
+        let result = std::fs::File::create(path).and_then(|file| {
+            pressfit_io::write_csv(
+                std::io::BufWriter::new(file),
+                &header,
+                table[1..].iter().cloned(),
+            )
+        });
+        self.status = Some(match result {
+            Ok(()) => (StatusKind::Info, format!("Saved {}", path.display())),
+            Err(e) => (StatusKind::Error, format!("{}: {e}", path.display())),
+        });
+    }
+
+    fn handle_series_action(&mut self, ctx: &egui::Context, action: SeriesAction) {
+        match action {
+            SeriesAction::Select(index) => {
+                if index < self.profiles.len() {
+                    self.selected = Some(index);
+                }
+            }
+            SeriesAction::Export => {
+                let name = self
+                    .batch
+                    .as_ref()
+                    .and_then(|b| self.crystals.get(b.crystal))
+                    .map_or("series".to_owned(), |c| c.crystal.name.clone());
+                self.file_picker.open(
+                    ctx,
+                    self.last_dir.clone(),
+                    FileRequest::SaveSeries {
+                        file_name: format!("{}_series.csv", file_stem(&name)),
+                    },
+                );
+            }
+        }
     }
 
     fn export_fit_table(&mut self, path: &Path) {
@@ -1002,6 +1059,7 @@ impl PressfitApp {
             can_fit: blocker,
             can_fit_series: self.series_blocker(),
             series_progress,
+            has_series: self.batch.is_some(),
         };
         let action = fitting::fit_panel(
             ui,
@@ -1161,6 +1219,16 @@ impl PressfitApp {
         } else {
             self.structure_editor.open = false;
         }
+        let profiles: Vec<&Profile> = self.profiles.iter().map(|e| &e.profile).collect();
+        if let Some(action) = self.series_window.show(
+            ui.ctx(),
+            self.batch.as_ref(),
+            &profiles,
+            self.plot.axis,
+            self.selected,
+        ) {
+            self.handle_series_action(ui.ctx(), action);
+        }
         drop_overlay(ui.ctx());
     }
 
@@ -1207,6 +1275,7 @@ impl PressfitApp {
                 ui.checkbox(&mut self.show_profiles, "Profiles panel");
                 ui.checkbox(&mut self.show_inspector, "Inspector panel");
                 ui.checkbox(&mut self.show_fit_panel, "Fit panel");
+                ui.checkbox(&mut self.series_window.open, "Series window");
                 ui.separator();
                 ui.label("Theme");
                 egui::widgets::global_theme_preference_buttons(ui);
@@ -1807,6 +1876,19 @@ fn file_name(path: &Path) -> String {
     )
 }
 
+/// `name` with every character other than letters, digits and '-' replaced by '_'.
+fn file_stem(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2248,8 +2330,45 @@ mod tests {
         panic!("the fit did not finish");
     }
 
+    /// `profile` (2θ) with every d-spacing multiplied by `scale`: the pattern of a cell
+    /// compressed by `scale`.
+    fn compressed(profile: &Profile, scale: f64, name: &str) -> Profile {
+        let wavelength = profile.wavelength();
+        let x = profile
+            .x()
+            .iter()
+            .map(|&t| {
+                let d = convert(t, Axis::TwoTheta, Axis::DSpacing, wavelength).unwrap();
+                convert(d * scale, Axis::DSpacing, Axis::TwoTheta, wavelength).unwrap()
+            })
+            .collect();
+        Profile::new(name, Axis::TwoTheta, x, profile.y().to_vec(), None)
+            .unwrap()
+            .with_wavelength(wavelength.unwrap())
+            .unwrap()
+    }
+
+    /// Adds the gold pattern compressed in `steps` steps of `step` (relative) to the session.
+    fn load_compression_series(app: &mut PressfitApp, steps: usize, step: f64) -> Vec<f64> {
+        let gold = pressfit_io::read_xy(corpus("gold_dioptas.xy")).unwrap();
+        (0..steps)
+            .map(|i| {
+                let scale = 1.0 - step * i as f64;
+                let profile = compressed(&gold, scale, &format!("gold_{:02}", i + 1));
+                let color = app.next_profile_color();
+                app.profiles.push(LoadedProfile {
+                    profile,
+                    color,
+                    visible: true,
+                });
+                scale
+            })
+            .collect()
+    }
+
     fn wait_for_series(app: &mut PressfitApp) {
-        for _ in 0..4000 {
+        // Up to two minutes: debug builds fit slowly.
+        for _ in 0..24000 {
             app.poll_series();
             if !app.batch_job.is_running() {
                 return;
@@ -2315,6 +2434,60 @@ mod tests {
         assert_eq!(batch.entries[1].as_ref().unwrap().profile, 1);
         app.remove_crystal(0);
         assert!(app.batch.is_none());
+    }
+
+    /// T5.1 / T5.2: the real gold pattern compressed by 0.3 % per profile over 10 profiles (2.7 %
+    /// in all, far beyond the search range): the chained series follows the cell, the table and
+    /// the CSV give every profile.
+    #[test]
+    fn series_on_a_compressed_gold_pattern() {
+        let ctx = egui::Context::default();
+        let mut app = PressfitApp::new(&ctx);
+        let scales = load_compression_series(&mut app, 10, 0.003);
+        add_from_library(&mut app, "Au");
+        app.crystals[0]
+            .set_cell(pressfit_cryst::UnitCell::cubic(3.977).unwrap())
+            .unwrap();
+        app.crystals[0].excluded.insert("511 + 333".to_owned());
+        app.start_series(&ctx);
+        wait_for_series(&mut app);
+        let batch = app.batch.as_ref().unwrap();
+        // Compressing every d by s compresses the refined cell by s (to the fit precision).
+        let reference = batch.entries[0]
+            .as_ref()
+            .unwrap()
+            .refined_cell()
+            .unwrap()
+            .a();
+        // Windows re-centred on the refined cell: 3.97632 Å here against 3.97636 Å for the
+        // single fit from 3.977 Å (T4.5), both well within σ(a) = 0.0006 Å.
+        approx::assert_relative_eq!(reference, 3.976359, epsilon = 1e-4);
+        for (entry, scale) in batch.entries.iter().zip(&scales) {
+            let a = entry.as_ref().unwrap().refined_cell().unwrap().a();
+            approx::assert_relative_eq!(a, reference * scale, max_relative = 2e-5);
+        }
+
+        let names = app.series_names();
+        let table = crate::series::series_table(batch, &names);
+        assert_eq!(table.len(), 11);
+        assert_eq!(
+            &table[0][..6],
+            ["#", "Profile", "Status", "Axis", "a (Å)", "σ a"]
+        );
+        assert_eq!(&table[10][..4], ["10", "gold_10", "ok", "2θ (°)"]);
+        // Nine lines fitted (511 + 333 left out): 3 columns each.
+        assert_eq!(table[0].len(), 4 + 2 + 6 + 9 * 3);
+        assert!(table[0].contains(&"111 FWHM".to_owned()));
+        let path = std::env::temp_dir().join(format!("pressfit_series_{}.csv", std::process::id()));
+        app.export_series(&path);
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(text.lines().count(), 11);
+
+        // Clicking a profile of the series selects it and shows its fits.
+        app.handle_series_action(&ctx, SeriesAction::Select(4));
+        app.follow_series_selection();
+        assert_eq!(app.fit_session.as_ref().unwrap().profile, 4);
     }
 
     /// T4.5: fit Au on `gold_dioptas.xy` from the hand-adjusted cell, leave 511 + 333 out as in
@@ -2427,10 +2600,12 @@ mod tests {
             (egui::Theme::Light, "dialog"),
             (egui::Theme::Dark, "crystals"),
             (egui::Theme::Light, "browser"),
+            (egui::Theme::Dark, "series"),
         ] {
             let dialog = name == "dialog";
             let windows = name == "crystals";
             let browser = name == "browser";
+            let series = name == "series";
             let dark = name == "dark";
             let bare = bare.clone();
             let mut app = None;
@@ -2477,6 +2652,19 @@ mod tests {
                             let au = app.crystals[1].crystal.clone();
                             app.structure_editor.open_for(1, &au);
                             app.structure_editor.browser.open_at(au.group());
+                        }
+                        if series {
+                            // Chained series on the compressed gold pattern, window open.
+                            app.remove_all_profiles();
+                            load_compression_series(&mut app, 12, 0.0025);
+                            app.selected = Some(5);
+                            if let Some(au) = app.active_mut() {
+                                au.set_cell(pressfit_cryst::UnitCell::cubic(3.977).unwrap())
+                                    .unwrap();
+                            }
+                            app.start_series(ui.ctx());
+                            wait_for_series(&mut app);
+                            app.series_window.open = true;
                         }
                         if dark {
                             app.plot = PlotSettings {

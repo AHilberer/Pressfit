@@ -52,7 +52,6 @@ impl Chaining {
 pub struct BatchProfile {
     /// Index of the profile in the session.
     pub profile: usize,
-    pub name: String,
     pub x: Vec<f64>,
     pub y: Vec<f64>,
     pub axis: Axis,
@@ -79,14 +78,10 @@ pub struct BatchEntry {
     pub position: usize,
     /// Index of the profile in the session.
     pub profile: usize,
-    #[expect(dead_code, reason = "read by the series view (T5.2)")]
-    pub name: String,
-    /// Cell the fit started from.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "read by the series view (T5.2)")
-    )]
+    /// Cell the profile started from (before the windows were re-centred).
     pub start_cell: UnitCell,
+    /// Fits made (1 if the windows did not need re-centring).
+    pub passes: usize,
     pub result: Result<FitSession, String>,
 }
 
@@ -100,64 +95,103 @@ impl BatchEntry {
     }
 }
 
-/// Fits one profile of the series from `start_cell`.
+/// Passes at most per profile: fit, refine, fit again around the refined cell…
+pub const MAX_PASSES: usize = 4;
+
+/// The windows are re-centred until the lines move by less than this fraction of the search
+/// range.
+const CONVERGED_SHIFT: f64 = 0.02;
+
+/// Fits one profile of the series from `start_cell`. A window centred on a position far from
+/// the line cuts the peak and pulls its fit toward the window centre; so after the refinement,
+/// the lines are fitted again in windows centred on the refined cell, until they no longer move
+/// (at most [`MAX_PASSES`] fits).
 fn fit_profile(
     input: &BatchInput,
     position: usize,
     profile: &BatchProfile,
     start_cell: UnitCell,
 ) -> BatchEntry {
-    let result = (|| {
-        let first = profile.x.first().copied().ok_or("empty profile")?;
-        let last = profile.x.last().copied().ok_or("empty profile")?;
-        let to_d = |x| convert(x, profile.axis, Axis::DSpacing, profile.wavelength).ok();
-        let (Some(a), Some(b)) = (to_d(first), to_d(last)) else {
-            return Err("the profile range cannot be converted to d-spacings".to_owned());
+    let mut cell = start_cell;
+    let mut passes = 0;
+    let result = loop {
+        passes += 1;
+        let session = match fit_once(input, profile, cell) {
+            Ok(session) => session,
+            Err(e) => break Err(e),
         };
-        let lines: Vec<(String, Hkl, f64)> = input
-            .generator
-            .generate(
-                &start_cell,
-                ReflectionRange::DSpacing {
-                    min: a.min(b),
-                    max: a.max(b).min(50.0),
-                },
-            )
-            .map_err(|e| e.to_string())?
+        let Some(refined) = session.refined_cell().map(|r| r.cell) else {
+            break Ok(session);
+        };
+        let range = input.settings.peak_settings(profile.axis).search_range;
+        let shift = session
+            .rows
             .iter()
-            .map(|l| (l.label(), l.reflections[0].hkl, l.d_spacing))
-            .collect();
-        let rows = rows_for_lines(
-            &lines,
-            &input.excluded,
-            (first, last),
-            profile.axis,
-            profile.wavelength,
-        );
-        if rows.is_empty() {
-            return Err("no line on this profile".to_owned());
+            .filter(|r| r.checked)
+            .filter_map(|r| Some((session.calculated_on(r, &refined)? - r.calculated).abs()))
+            .fold(0.0, f64::max);
+        if passes >= MAX_PASSES || shift <= CONVERGED_SHIFT * range {
+            break Ok(session);
         }
-        Ok(run_fit(FitInput {
-            profile: profile.profile,
-            crystal: input.crystal,
-            x: profile.x.clone(),
-            y: profile.y.clone(),
-            axis: profile.axis,
-            wavelength: profile.wavelength,
-            rows,
-            settings: input.settings.peak_settings(profile.axis),
-            start_cell,
-            constraints: input.constraints,
-            weighting: input.weighting,
-        }))
-    })();
+        cell = refined;
+    };
     BatchEntry {
         position,
         profile: profile.profile,
-        name: profile.name.clone(),
         start_cell,
+        passes,
         result,
     }
+}
+
+/// One fit of the profile with windows centred on the lines of `cell`, and the refinement.
+fn fit_once(
+    input: &BatchInput,
+    profile: &BatchProfile,
+    cell: UnitCell,
+) -> Result<FitSession, String> {
+    let first = profile.x.first().copied().ok_or("empty profile")?;
+    let last = profile.x.last().copied().ok_or("empty profile")?;
+    let to_d = |x| convert(x, profile.axis, Axis::DSpacing, profile.wavelength).ok();
+    let (Some(a), Some(b)) = (to_d(first), to_d(last)) else {
+        return Err("the profile range cannot be converted to d-spacings".to_owned());
+    };
+    let lines: Vec<(String, Hkl, f64)> = input
+        .generator
+        .generate(
+            &cell,
+            ReflectionRange::DSpacing {
+                min: a.min(b),
+                max: a.max(b).min(50.0),
+            },
+        )
+        .map_err(|e| e.to_string())?
+        .iter()
+        .map(|l| (l.label(), l.reflections[0].hkl, l.d_spacing))
+        .collect();
+    let rows = rows_for_lines(
+        &lines,
+        &input.excluded,
+        (first, last),
+        profile.axis,
+        profile.wavelength,
+    );
+    if rows.is_empty() {
+        return Err("no line on this profile".to_owned());
+    }
+    Ok(run_fit(FitInput {
+        profile: profile.profile,
+        crystal: input.crystal,
+        x: profile.x.clone(),
+        y: profile.y.clone(),
+        axis: profile.axis,
+        wavelength: profile.wavelength,
+        rows,
+        settings: input.settings.peak_settings(profile.axis),
+        start_cell: cell,
+        constraints: input.constraints,
+        weighting: input.weighting,
+    }))
 }
 
 /// Runs the series, sending each entry as soon as it is done. Stops early when `cancel` is set.
@@ -207,21 +241,23 @@ pub fn run_batch(input: &BatchInput, cancel: &AtomicBool, send: &(dyn Fn(BatchEn
 #[derive(Debug, Clone)]
 pub struct BatchRun {
     pub crystal: usize,
-    #[expect(dead_code, reason = "read by the series view (T5.2)")]
     pub chaining: Chaining,
     pub total: usize,
+    /// Indices in the session of the profiles of the series, in series order.
+    pub profiles: Vec<usize>,
     /// Entries in series order (gaps while running in parallel, or after a cancellation).
     pub entries: Vec<Option<BatchEntry>>,
     pub cancelled: bool,
 }
 
 impl BatchRun {
-    pub fn new(crystal: usize, chaining: Chaining, total: usize) -> Self {
+    pub fn new(crystal: usize, chaining: Chaining, profiles: Vec<usize>) -> Self {
         Self {
             crystal,
             chaining,
-            total,
-            entries: vec![None; total],
+            total: profiles.len(),
+            entries: vec![None; profiles.len()],
+            profiles,
             cancelled: false,
         }
     }
@@ -252,8 +288,15 @@ impl BatchRun {
 
     /// Follows the removal of profile `index` from the session.
     pub fn profile_removed(&mut self, index: usize) {
-        self.entries
-            .retain(|e| e.as_ref().is_none_or(|e| e.profile != index));
+        if let Some(position) = self.profiles.iter().position(|&p| p == index) {
+            self.profiles.remove(position);
+            self.entries.remove(position);
+        }
+        for profile in &mut self.profiles {
+            if *profile > index {
+                *profile -= 1;
+            }
+        }
         for entry in self.entries.iter_mut().flatten() {
             if entry.profile > index {
                 entry.profile -= 1;
@@ -359,7 +402,6 @@ mod tests {
             .collect();
         BatchProfile {
             profile: index,
-            name: format!("p{index}"),
             x,
             y,
             axis: Axis::TwoTheta,
@@ -387,7 +429,8 @@ mod tests {
     }
 
     fn run(input: &BatchInput) -> BatchRun {
-        let entries = std::sync::Mutex::new(BatchRun::new(0, input.chaining, input.profiles.len()));
+        let profiles = input.profiles.iter().map(|p| p.profile).collect();
+        let entries = std::sync::Mutex::new(BatchRun::new(0, input.chaining, profiles));
         run_batch(input, &AtomicBool::new(false), &|entry| {
             entries.lock().unwrap().insert(entry);
         });
@@ -455,5 +498,6 @@ mod tests {
         let last = run.entries[1].as_ref().unwrap();
         assert_eq!((last.position, last.profile), (1, 1));
         assert_eq!(last.session().unwrap().profile, 1);
+        assert_eq!(run.profiles, [0, 1]);
     }
 }

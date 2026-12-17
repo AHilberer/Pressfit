@@ -270,6 +270,11 @@ pub enum FileRequest {
         /// Suggested file name.
         file_name: String,
     },
+    /// Save the results of the series as CSV.
+    SaveSeries {
+        /// Suggested file name.
+        file_name: String,
+    },
 }
 
 /// Native file dialog run on a background thread so the window keeps repainting.
@@ -310,6 +315,13 @@ impl FilePicker {
                     .unwrap_or_default(),
                 FileRequest::SaveFitTable { file_name } => dialog
                     .set_title("Export fit table")
+                    .add_filter("Comma-separated values (.csv)", &["csv"])
+                    .set_file_name(file_name)
+                    .save_file()
+                    .into_iter()
+                    .collect(),
+                FileRequest::SaveSeries { file_name } => dialog
+                    .set_title("Export series")
                     .add_filter("Comma-separated values (.csv)", &["csv"])
                     .set_file_name(file_name)
                     .save_file()
