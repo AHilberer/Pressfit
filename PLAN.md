@@ -21,7 +21,7 @@ diagrammes de diffraction X synchrotron déjà intégrés, affiner la maille et 
   base intégrée centrée sur les étalons de pression et les milieux transmetteurs.
 - **Ajustement** : pics pseudo-Voigt et Pearson VII (symétriques et asymétriques), décomposition de
   pics superposés, affinement de maille avec erreurs.
-- **Pression** : équations d'état **isothermes** (BM3, BM4, Vinet, AP2, Keane) et étalons
+- **Pression** (priorité basse) : équations d'état **isothermes** (BM3, BM4, Vinet, AP2, Keane) et étalons
   (Au, Pt, NaCl B1/B2, MgO, Ar, Re, Mo…) avec plusieurs références par étalon.
 - **Séries** : analyse séquentielle d'une série de profils.
 - **Interface** : egui/eframe, en anglais.
@@ -116,7 +116,7 @@ Légende : **Livrable** = ce qui doit exister à la fin ; **Validation** = comme
   (Au, Pt, NaCl, MgO, Re…), et relever dans PDIndexer les valeurs de référence (positions de raies,
   maille affinée, pression) pour 3 ou 4 cas types.
   *Livrable* : `tests/data/` + `tests/data/REFERENCE.md`.
-- [ ] **T0.3 CLAUDE.md.** Conventions du projet (unités internes, nommage, règles de test, interface
+- [x] **T0.3 CLAUDE.md.** Conventions du projet (unités internes, nommage, règles de test, interface
   en anglais, jamais de décalage de zéro 2θ) pour les sessions suivantes.
 
 ### Phase 1 — Modèle de données et entrées/sorties
@@ -138,7 +138,11 @@ Légende : **Livrable** = ce qui doit exister à la fin ; **Validation** = comme
   d'axe quand le fichier ne les contient pas, réutilisation des réglages sur plusieurs fichiers.
 - [ ] **T2.4 Préférences.** Persistance (fichiers récents, dernière λ, thème) avec `eframe::Storage`.
 
-### Phase 3 — Cristallographie
+> **Priorités (2026-12-17)** : le cœur de l'application est l'**ajustement d'une maille** sur un
+> profil, avec un **passage rapide d'une structure à l'autre** et un **réglage manuel des paramètres
+> de maille** pour placer le premier essai (first guess). Les équations d'état passent après.
+
+### Phase 3 — Cristallographie et réglage manuel de la maille
 - [ ] **T3.0 Choix de la bibliothèque (décision en suspens).** Évaluer `moyo` et
   `phasesmith-crystallography` (utilisée par Dioptas) : licence, maintenance, couverture (230 groupes
   et réglages, génération des réflexions, extinctions, multiplicités, lecture CIF, facteurs de
@@ -146,7 +150,8 @@ Légende : **Livrable** = ce qui doit exister à la fin ; **Validation** = comme
   table complète maison.
   *Livrable* : note de décision dans ce fichier.
 - [ ] **T3.1 Maille.** Paramètres, tenseur métrique, réseau réciproque, d(hkl), volume, pour les 7
-  systèmes cristallins.
+  systèmes cristallins ; liste des paramètres libres selon le système (cubique : a ; hexagonal :
+  a, c ; etc.).
 - [ ] **T3.2 Groupes d'espace.** Selon T3.0 : intégration de la bibliothèque retenue ou table
   maison ; génération des réflexions, extinctions et multiplicités.
 - [ ] **T3.3 Intensités X.** Facteurs de diffusion atomique (Waasmaier-Kirfel), facteur de structure,
@@ -154,57 +159,76 @@ Légende : **Livrable** = ce qui doit exister à la fin ; **Validation** = comme
   isotrope → intensités relatives.
   *Validation* : comparaison avec PDIndexer ou VESTA sur 3 structures.
 - [ ] **T3.4 CIF et base.** Analyseur CIF (sous-ensemble utile : maille, groupe, atomes, occupations,
-  Biso/Uiso), export CIF. Base intégrée en TOML : étalons de pression, milieux transmetteurs (Ne, Ar,
-  He, NaCl, KCl…), étalons de calibration (CeO₂, LaB6, Si).
-- [ ] **T3.5 Interface cristaux.** Liste avec cases à cocher et couleurs, éditeur, recherche,
-  barres de raies superposées au profil, **glisser les raies** à la souris (dilatation isotrope ou
-  paramètre par paramètre).
+  Biso/Uiso ; le groupe peut n'être donné que par son symbole, comme dans `tests/data/cif/Au.cif`),
+  export CIF. Base intégrée en TOML : étalons de pression, milieux transmetteurs (Ne, Ar, He, NaCl,
+  KCl…), étalons de calibration (CeO₂, LaB6, Si).
+- [ ] **T3.5 Interface cristaux : passer vite d'une structure à l'autre.** Liste des cristaux avec
+  case d'affichage et couleur ; plusieurs cristaux superposés au profil ; un **cristal actif** (celui
+  qu'on règle et qu'on ajuste) changé en un clic ou au clavier (↑/↓) ; recherche par nom ou formule ;
+  liste de travail de la session distincte de la base ; import CIF par glisser-déposer dans la
+  liste ; éditeur de structure. Barres de raies (hkl, intensité relative) superposées au profil.
+- [ ] **T3.6 Réglage manuel de la maille (first guess).**
+  - Champs pour les seuls paramètres libres du système cristallin, modifiables au clavier, à la
+    molette et par flèches, avec un pas fin ou grossier (touche de modification).
+  - **Glisser une raie** sur le graphique : dilatation isotrope par défaut ; avec une touche de
+    modification, seul le paramètre choisi bouge (ex. c pour faire glisser une 00l).
+  - Curseur global de compression (facteur d'échelle ou V/V0).
+  - Retour à la maille de référence (CIF / ambiante) et à la dernière maille ajustée.
+  - Raies et volume mis à jour en direct, sans latence perceptible.
+  *Validation* : en partant de Au à 4.0782 Å, amener les raies sur les pics de `gold_dioptas.xy`
+  (a ≈ 3.977 Å) en quelques secondes, à la souris comme au clavier.
 
 ### Phase 4 — Ajustement de pics et affinement de maille (cœur de l'application)
 - [ ] **T4.1 Fonctions de profil.** pseudo-Voigt et Pearson VII, symétriques et asymétriques (split),
   dérivées analytiques ; fond local constant ou linéaire.
-- [ ] **T4.2 Solveur.** Levenberg-Marquardt avec bornes (0 ≤ η ≤ 1, FWHM > 0), pondération par σ,
+- [ ] **T4.2 Solveur.** Levenberg-Marquardt avec bornes (0 ≤ η ≤ 1, FWHM > 0), pondération,
   matrice de covariance.
-- [ ] **T4.3 Ajustement de pics.** Pic isolé dans une fenêtre de recherche autour de la raie
-  calculée ; décomposition de pics superposés (au sein d'une phase et entre phases).
+- [ ] **T4.3 Ajustement de pics.** Pic isolé dans une fenêtre de recherche (« Search Range ») autour
+  de la raie calculée à partir de la maille courante (le first guess de T3.6) ; décomposition de pics
+  superposés (au sein d'une phase et entre phases).
   *Validation* : pics synthétiques avec bruit de Poisson (paramètres retrouvés dans les barres
-  d'erreur) et comparaison avec PDIndexer sur le corpus.
+  d'erreur) et comparaison avec le fit PDIndexer de `gold_dioptas.xy` (`tests/data/REFERENCE.md`).
 - [ ] **T4.4 Affinement de maille.** Moindres carrés sur les d observés avec contraintes du système
   cristallin, erreurs sur a, b, c, α, β, γ, V ; cas sous-déterminés gérés proprement.
+  Par défaut, **même algorithme que PDIndexer** : moindres carrés sur 1/d², poids 1/sin²(2θ),
+  erreurs × χ² réduit ; en option, poids 1/σ² des positions ajustées.
+  *Validation* : a = 3.976715 ± 0.000644 Å et V = 62.888799 ± 0.030573 Å³ à partir des positions du
+  CSV PDIndexer.
   **Pas de décalage de zéro en 2θ** : sur des données haute pression, ce paramètre est corrélé à la
   maille et fausserait la pression. La 2θ vient de la calibration de l'intégration et n'est jamais
   affinée par Pressfit.
-- [ ] **T4.5 Interface.** Tableau des raies (hkl, calc, obs, FWHM, intensité, poids, résidu),
-  lancement du fit, courbe ajustée et résidu superposés, « appliquer la maille au cristal »,
-  export CSV et presse-papiers.
+- [ ] **T4.5 Interface.** Tableau des raies (hkl, calc, obs, FWHM, intensité, poids, résidu, case à
+  cocher pour inclure ou exclure une raie), lancement du fit en un raccourci, courbe ajustée et
+  résidu superposés, « appliquer la maille au cristal », export CSV et presse-papiers.
 
-### Phase 5 — Équations d'état isothermes et pression
-- [ ] **T5.1 Modèles.** BM3, BM4, Vinet, AP2, Keane ; P(V) et inversion V(P) numérique.
-- [ ] **T5.2 Base d'étalons.** `data/eos.toml` : Au, Pt, NaCl B1/B2, MgO, Ar, Re, Mo, Pb, hBN, Ne…
-  (paramètres de l'isotherme à 300 K), plusieurs références par étalon, avec DOI.
-  *Validation* : tests contre les tableaux publiés de chaque référence.
-- [ ] **T5.3 Incertitudes.** Propagation σ(V) → σ(P).
-- [ ] **T5.4 Interface EOS.** Panneau lié au cristal sélectionné : P mise à jour en direct quand on
-  glisse ou ajuste les raies, comparaison côte à côte des références.
-
-### Phase 6 — Analyse séquentielle
-- [ ] **T6.1 Moteur de lots.** Applique les fits à une série de profils (le résultat n initialise
+### Phase 5 — Analyse séquentielle
+- [ ] **T5.1 Moteur de lots.** Applique les fits à une série de profils (le résultat n initialise
   n+1), parallélisé quand c'est possible, annulable, avec progression.
-- [ ] **T6.2 Interface.** Vue série (carte 2D intensité vs indice, courbes P, a, FWHM vs indice),
-  export CSV.
-- [ ] **T6.3 Suivi en temps réel.** Surveillance d'un dossier (`notify`), chargement et analyse
+- [ ] **T5.2 Interface.** Vue série (carte 2D intensité vs indice, courbes a, V, FWHM vs indice ;
+  P quand la phase 7 existera), export CSV.
+- [ ] **T5.3 Suivi en temps réel.** Surveillance d'un dossier (`notify`), chargement et analyse
   automatiques des nouveaux fichiers.
 
-### Phase 7 — Projet, export et finitions
-- [ ] **T7.1 Fichier projet** `.pfit` (JSON compressé) : profils, cristaux, fits, réglages EOS.
-- [ ] **T7.2 Export de figures** SVG/PNG (PDF si possible), copie dans le presse-papiers.
-- [ ] **T7.3 Annuler/rétablir**, raccourcis clavier, palette de commandes.
-- [ ] **T7.4 Aide intégrée** (infobulles, page d'aide) en anglais.
+### Phase 6 — Projet, export et finitions
+- [ ] **T6.1 Fichier projet** `.pfit` (JSON compressé) : profils, cristaux, mailles, fits.
+- [ ] **T6.2 Export de figures** SVG/PNG (PDF si possible), copie dans le presse-papiers.
+- [ ] **T6.3 Annuler/rétablir**, raccourcis clavier, palette de commandes.
+- [ ] **T6.4 Aide intégrée** (infobulles, page d'aide) en anglais.
+
+### Phase 7 — Équations d'état isothermes et pression (priorité basse)
+- [ ] **T7.1 Modèles.** BM3, BM4, Vinet, AP2, Keane ; P(V) et inversion V(P) numérique.
+- [ ] **T7.2 Base d'étalons.** `data/eos.toml` : Au, Pt, NaCl B1/B2, MgO, Ar, Re, Mo, Pb, hBN, Ne…
+  (paramètres de l'isotherme à 300 K), plusieurs références par étalon, avec DOI.
+  *Validation* : tests contre les tableaux publiés de chaque référence, et P = 16.033 GPa
+  (Au, Fratanduono21) pour le cas de `tests/data/REFERENCE.md`.
+- [ ] **T7.3 Incertitudes.** Propagation σ(V) → σ(P).
+- [ ] **T7.4 Interface EOS.** Panneau lié au cristal sélectionné : P mise à jour en direct quand on
+  glisse ou ajuste les raies, comparaison côte à côte des références.
 
 ### Phase 8 — Fonctions avancées
-- [ ] **T8.2** Phase Finder (recherche des phases de la base compatibles avec les pics observés).
-- [ ] **T8.3** Indexation de mailles inconnues (type CellFinder/DICVOL) : complexe, à évaluer.
-- [ ] **T8.4** (peut-être) Ajustement Le Bail du profil complet, voire Rietveld : à décider une
+- [ ] **T8.1** Phase Finder (recherche des phases de la base compatibles avec les pics observés).
+- [ ] **T8.2** Indexation de mailles inconnues (type CellFinder/DICVOL) : complexe, à évaluer.
+- [ ] **T8.3** (peut-être) Ajustement Le Bail du profil complet, voire Rietveld : à décider une
   fois les fits simples en service.
 
 ### Phase 9 — Distribution
@@ -212,8 +236,8 @@ Légende : **Livrable** = ce qui doit exister à la fin ; **Validation** = comme
   ou `cargo-packager`.
 - [ ] **T9.2** Documentation utilisateur (mdBook) et guide de migration depuis PDIndexer.
 
-**Premier outil utile au laboratoire** = phases 0 → 5 : charger un `.xy`, superposer Au ou Pt,
-ajuster les raies, affiner la maille, obtenir P avec son incertitude.
+**Premier outil utile au laboratoire** = phases 0 → 4 : charger un `.xy`, choisir une ou plusieurs
+structures, caler la maille à la main, ajuster les raies et affiner la maille avec ses erreurs.
 
 ---
 
@@ -243,3 +267,4 @@ Le Bail / Rietveld peut-être plus tard.
 | 2026-12-17 | Plan initial, puis recentrage | Périmètre réduit à : X synchrotron intégré (2θ ou d), pas de prétraitement, pas de fond soustrait, EOS isothermes. Fits pic par pic comme PDIndexer, jamais de décalage de zéro 2θ. Le Bail/Rietveld : peut-être plus tard. QCM répondu (voir §4). Prochaine tâche : T0.1 |
 | 2026-12-17 | T0.1 | Workspace à 4 crates, lints, rustfmt, LICENSE MIT, CI GitHub Actions (Linux + Windows). Rust 1.100.1 installé via rustup. fmt, clippy et tests verts en local et en CI (Linux + Windows, ~45 s par passage). Le jeton `gh` a reçu l'autorisation `workflow`. Prochaine tâche : T0.2 (corpus de test : fichiers `.xy` réels et valeurs de référence PDIndexer) |
 | 2026-12-17 | T0.2 | Corpus Au comprimé (λ = 0.3738 Å) : `.xy` Dioptas et pyFAI (2θ, d), `Au.cif`, fit PDIndexer sur `gold_dioptas.xy` (a = 3.976715 ± 0.000644 Å, P = 16.033 GPa, Fratanduono21). Algorithme d'affinement PDIndexer reproduit exactement (moindres carrés sur 1/d², poids 1/sin²2θ, erreur × χ² réduit). `gold_pyFAI_d.xy` inexploitable pour un fit (pas de 2.7 Å en d). Détails : `tests/data/REFERENCE.md`. Prochaine tâche : T0.3 (CLAUDE.md) |
+| 2026-12-17 | T0.3 + replanification | `CLAUDE.md` (langues, règles métier, unités, architecture, tests, commandes). Priorités revues avec l'utilisateur : fit de maille, passage rapide entre structures et réglage manuel de la maille d'abord (nouvelle tâche T3.6) ; EOS repoussées en phase 7 (priorité basse), séquentiel et projet avancés en phases 5 et 6. Prochaine tâche : T1.1 (modèle `Profile`) |

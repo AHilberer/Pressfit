@@ -77,7 +77,7 @@ pondération par 1/σ² des positions ajustées. Variantes testées sur ces donn
 a = 3.976252 ± 0.000528 Å (1/σ² sur Q). La raie 200 tire la maille vers le haut (a = 3.9817 Å
 seule), probablement par contrainte non hydrostatique.
 
-### Encore à préciser (pour T5.2)
+### Encore à préciser (pour T7.2)
 - Paramètres exacts de Fratanduono21 pour Au dans PDIndexer (forme de l'EOS, V0 ou a0 utilisé) :
   à relever dans le manuel ou le code source de PDIndexer.
 
