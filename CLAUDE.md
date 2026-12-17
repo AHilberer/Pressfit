@@ -7,7 +7,7 @@ synchrotron déjà intégrés, affiner une maille** et, plus tard, en déduire l
 1. Lire `PLAN.md` : périmètre (§1), décisions (§4), journal (§5). Prendre la première tâche non
    cochée, sauf demande contraire.
 2. En fin de tâche : cocher la case, ajouter une ligne au journal (date, tâche, ce qui reste),
-   commiter (un commit par tâche), pousser si l'utilisateur l'a demandé, vérifier la CI.
+   commiter (un commit par tâche), pousser si l'utilisateur l'a demandé, vérifier la CI Linux.
 3. Les valeurs de référence pour les tests sont dans `tests/data/REFERENCE.md`.
 
 ## Langues
@@ -65,6 +65,9 @@ cargo run -p pressfit-app
 PRESSFIT_PREVIEW_DIR=<dossier> cargo test -p pressfit-app -- --ignored render_preview
 ```
 
-Les trois premières doivent passer avant chaque commit ; la CI (GitHub Actions, Linux + Windows)
-refait les mêmes vérifications. Messages de commit en anglais, terminés par la ligne
-`Co-Authored-By` demandée par le système.
+Les trois premières doivent passer avant chaque commit. La CI (GitHub Actions) refait les mêmes
+vérifications **sous Linux seulement** à chaque push sur `main` qui touche le code (les `.md` seuls
+ne la déclenchent pas). Windows est lent (~11 min, minutes comptées double) : il ne tourne qu'à la
+demande (`gh workflow run ci.yml`) et sur les tags de version `v*`. Le lancer avant une diffusion
+ou après un changement qui touche aux fichiers, chemins ou fenêtres. Messages de commit en anglais,
+terminés par la ligne `Co-Authored-By` demandée par le système.
