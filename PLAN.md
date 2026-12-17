@@ -125,10 +125,12 @@ Légende : **Livrable** = ce qui doit exister à la fin ; **Validation** = comme
   Invariants vérifiés à la construction ; `window()` découpe une fenêtre de fit.
 - [x] **T1.2 Conversions d'axes.** 2θ ↔ d ↔ q à λ donnée (module `axis`, `Profile::positions_on`).
   *Validation* : tests aller-retour et `proptest`, positions calculées de PDIndexer pour Au.
-- [ ] **T1.3 Lecteur `.xy`.** En-têtes pyFAI et Dioptas (λ, unité d'axe 2θ/d/q), tolérant aux
+- [x] **T1.3 Lecteur `.xy`.** En-têtes pyFAI et Dioptas (λ, unité d'axe 2θ/d/q), tolérant aux
   variantes (commentaires `#`, séparateurs espaces ou tabulations, colonne d'erreur optionnelle).
   Écrivain CSV pour les résultats.
-  *Validation* : lecture de tous les fichiers du corpus, snapshots `insta`.
+  *Validation* : lecture de tous les fichiers du corpus, vérifiée par assertions explicites
+  (nombre de points, premières et dernières valeurs, λ, axe, métadonnées) plutôt que par
+  snapshots `insta`.
 
 ### Phase 2 — Interface minimale (MVP visible tôt)
 - [ ] **T2.1 Squelette de l'application.** Fenêtre eframe, textes en anglais : barre d'outils, panneau gauche (liste de
@@ -272,3 +274,4 @@ Le Bail / Rietveld peut-être plus tard.
 | 2026-12-17 | T0.3 + replanification | `CLAUDE.md` (langues, règles métier, unités, architecture, tests, commandes). Priorités revues avec l'utilisateur : fit de maille, passage rapide entre structures et réglage manuel de la maille d'abord (nouvelle tâche T3.6) ; EOS repoussées en phase 7 (priorité basse), séquentiel et projet avancés en phases 5 et 6. Prochaine tâche : T1.1 (modèle `Profile`) |
 | 2026-12-17 | T1.1 | Type `Profile` dans `pressfit-core` (module `profile`) : colonnes x/y/σ, axe `TwoTheta`/`DSpacing`/`Q`, λ en Å optionnelle, nom, chemin, métadonnées ordonnées ; erreurs typées `ProfileError` (thiserror) ; positions strictement croissantes (entrée décroissante inversée) ; 12 tests. Décision 9 (pondération uniforme). Prochaine tâche : T1.2 (conversions d'axes) |
 | 2026-12-17 | T1.2 | Module `axis` de `pressfit-core` : fonctions 2θ↔d↔q (renvoient `None` hors domaine, ou si d < λ/2), `convert()` avec erreurs typées `AxisError` (λ manquante, hors domaine, inatteignable), `Profile::positions_on(axe)`. 2θ = 0 désormais refusé dans `Profile`. Tests : valeurs connues, colonne « Calculated X » de PDIndexer (Au, 1e-5°), 4 propriétés `proptest`. 21 tests dans core. Prochaine tâche : T1.3 (lecteur `.xy`) |
+| 2026-12-17 | T1.3 | `pressfit-io` : module `xy` (`read_xy`, `read_xy_data`, `parse_xy`, type `XyData` pour demander axe ou λ à l'utilisateur quand l'en-tête ne les donne pas). Unités 2th_deg/2th_rad/d_A/d_nm/q_A^-1/q_nm^-1 converties ; λ lue chez Dioptas (`wavelength_m`), dans le bloc PONI JSON de pyFAI, ou `Wavelength: x [m/nm/Å]`, convertie en Å ; séparateurs espace, tabulation, virgule, point-virgule ; CRLF et BOM ; lignes NaN ignorées et comptées ; colonne σ invalide ignorée avec avertissement. Module `csv` : `write_csv` (RFC 4180) et `write_profile_csv` (axe au choix, nombres exacts). 10 tests dont les 3 fichiers du corpus. Phase 1 terminée. Prochaine tâche : T2.1 (squelette eframe) |

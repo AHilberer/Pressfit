@@ -231,7 +231,9 @@ version = "0.1.0"
 name = "pressfit-io"
 version = "0.1.0"
 dependencies = [
+ "approx",
  "pressfit-core",
+ "thiserror",
 ]
 
 [[package]]
