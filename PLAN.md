@@ -120,8 +120,9 @@ Légende : **Livrable** = ce qui doit exister à la fin ; **Validation** = comme
   en anglais, jamais de décalage de zéro 2θ) pour les sessions suivantes.
 
 ### Phase 1 — Modèle de données et entrées/sorties
-- [ ] **T1.1 Modèle `Profile`.** x, y, σ (√I par défaut) ; axe d'origine (2θ ou d) ; λ ; nom,
-  chemin, métadonnées.
+- [x] **T1.1 Modèle `Profile`.** x, y, σ optionnel (gardé si le fichier le fournit, non utilisé
+  par défaut) ; axe d'origine (2θ, d ou q) ; λ optionnelle ; nom, chemin, métadonnées.
+  Invariants vérifiés à la construction ; `window()` découpe une fenêtre de fit.
 - [ ] **T1.2 Conversions d'axes.** 2θ ↔ d ↔ q à λ donnée.
   *Validation* : tests aller-retour et `proptest`.
 - [ ] **T1.3 Lecteur `.xy`.** En-têtes pyFAI et Dioptas (λ, unité d'axe 2θ/d/q), tolérant aux
@@ -253,6 +254,7 @@ structures, caler la maille à la main, ajuster les raies et affiner la maille a
 | 6 | Langue de l'interface | **Anglais** |
 | 7 | Licence | **MIT** |
 | 8 | Diffusion du code | **Dépôt privé** |
+| 9 | Pondération des fits | **Poids uniformes** dans chaque fenêtre, erreurs recalées par le χ² réduit. Les intensités pyFAI/Dioptas sont normalisées, pas des comptages, et peuvent être négatives : pas de σ = √I. Une colonne σ fournie par un fichier est conservée pour un usage optionnel futur |
 
 Autres décisions de périmètre : X synchrotron uniquement ; pas de prétraitement ni de soustraction
 de fond ; fits pic par pic comme PDIndexer ; **jamais de décalage de zéro en 2θ** ; EOS isothermes ;
@@ -268,3 +270,4 @@ Le Bail / Rietveld peut-être plus tard.
 | 2026-12-17 | T0.1 | Workspace à 4 crates, lints, rustfmt, LICENSE MIT, CI GitHub Actions (Linux + Windows). Rust 1.100.1 installé via rustup. fmt, clippy et tests verts en local et en CI (Linux + Windows, ~45 s par passage). Le jeton `gh` a reçu l'autorisation `workflow`. Prochaine tâche : T0.2 (corpus de test : fichiers `.xy` réels et valeurs de référence PDIndexer) |
 | 2026-12-17 | T0.2 | Corpus Au comprimé (λ = 0.3738 Å) : `.xy` Dioptas et pyFAI (2θ, d), `Au.cif`, fit PDIndexer sur `gold_dioptas.xy` (a = 3.976715 ± 0.000644 Å, P = 16.033 GPa, Fratanduono21). Algorithme d'affinement PDIndexer reproduit exactement (moindres carrés sur 1/d², poids 1/sin²2θ, erreur × χ² réduit). `gold_pyFAI_d.xy` inexploitable pour un fit (pas de 2.7 Å en d). Détails : `tests/data/REFERENCE.md`. Prochaine tâche : T0.3 (CLAUDE.md) |
 | 2026-12-17 | T0.3 + replanification | `CLAUDE.md` (langues, règles métier, unités, architecture, tests, commandes). Priorités revues avec l'utilisateur : fit de maille, passage rapide entre structures et réglage manuel de la maille d'abord (nouvelle tâche T3.6) ; EOS repoussées en phase 7 (priorité basse), séquentiel et projet avancés en phases 5 et 6. Prochaine tâche : T1.1 (modèle `Profile`) |
+| 2026-12-17 | T1.1 | Type `Profile` dans `pressfit-core` (module `profile`) : colonnes x/y/σ, axe `TwoTheta`/`DSpacing`/`Q`, λ en Å optionnelle, nom, chemin, métadonnées ordonnées ; erreurs typées `ProfileError` (thiserror) ; positions strictement croissantes (entrée décroissante inversée) ; 12 tests. Décision 9 (pondération uniforme). Prochaine tâche : T1.2 (conversions d'axes) |
