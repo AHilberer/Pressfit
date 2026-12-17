@@ -1,0 +1,15 @@
+[package]
+name = "pressfit-core"
+description = "Pressfit scientific core: profiles, axis conversions, peak fitting, equations of state"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

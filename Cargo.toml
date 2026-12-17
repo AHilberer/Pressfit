@@ -1,7 +1,22 @@
-[package]
-name = "pressfit"
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
-description = "Pressfit desktop application"
+rust-version = "1.85"
+license = "MIT"
+authors = ["Antoine Hilberer"]
+repository = "https://github.com/AHilberer/Pressfit"
 
-[dependencies]
+[workspace.dependencies]
+pressfit-core = { path = "crates/pressfit-core" }
+pressfit-cryst = { path = "crates/pressfit-cryst" }
+pressfit-io = { path = "crates/pressfit-io" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

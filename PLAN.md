@@ -106,7 +106,7 @@ Briques envisagées :
 Légende : **Livrable** = ce qui doit exister à la fin ; **Validation** = comment on sait que c'est fini.
 
 ### Phase 0 — Fondations
-- [ ] **T0.1 Workspace et outillage.** Convertir le squelette en workspace (`crates/*`), édition
+- [x] **T0.1 Workspace et outillage.** Convertir le squelette en workspace (`crates/*`), édition
   2024, `rustfmt.toml`, lints clippy, fichier `LICENSE` (MIT, avec mention de PDIndexer si on en
   reprend des données ou algorithmes), CI GitHub Actions dans le dépôt privé (fmt + clippy + tests
   sur Linux et Windows).
@@ -241,3 +241,4 @@ Le Bail / Rietveld peut-être plus tard.
 | Date | Tâches | Notes / reste à faire |
 |---|---|---|
 | 2026-12-17 | Plan initial, puis recentrage | Périmètre réduit à : X synchrotron intégré (2θ ou d), pas de prétraitement, pas de fond soustrait, EOS isothermes. Fits pic par pic comme PDIndexer, jamais de décalage de zéro 2θ. Le Bail/Rietveld : peut-être plus tard. QCM répondu (voir §4). Prochaine tâche : T0.1 |
+| 2026-12-17 | T0.1 | Workspace à 4 crates, lints, rustfmt, LICENSE MIT, CI GitHub Actions (Linux + Windows). Rust 1.100.1 installé via rustup. fmt, clippy et tests verts en local ; **CI pas encore vérifiée** (rien de poussé). Prochaine tâche : T0.2 (corpus de test : fichiers `.xy` réels et valeurs de référence PDIndexer) |
