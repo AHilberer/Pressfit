@@ -23,6 +23,15 @@ pub enum CrystError {
     /// The parameter is fixed or tied to another one by symmetry.
     #[error("{0} is not a free parameter of this cell")]
     NotFree(CellParameter),
+    /// The cell breaks the symmetry of the space group (e.g. b ≠ a for a cubic group).
+    #[error("the cell does not have the symmetry of space group {0}")]
+    CellSymmetryMismatch(String),
+    /// The reflection range is empty, reversed or not finite.
+    #[error("invalid reflection range: {0}")]
+    InvalidRange(String),
+    /// Too many reflections to enumerate (huge cell or tiny d-spacing).
+    #[error("too many reflections: enlarge the minimum d-spacing or reduce the 2θ range")]
+    TooManyReflections,
     /// Unexpected failure inside the symmetry backend.
     #[error("symmetry backend error: {0}")]
     Backend(String),

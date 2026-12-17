@@ -248,7 +248,6 @@ impl SpaceGroup {
     }
 
     /// PhaseSmith's representation, for the reflection and structure-factor code.
-    #[allow(dead_code)] // used by the reflection generator (T3.2)
     pub(crate) fn backend(&self) -> &ps::SpaceGroup {
         &self.group
     }

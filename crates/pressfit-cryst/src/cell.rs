@@ -137,8 +137,18 @@ impl UnitCell {
             .map_err(|_| CrystError::ZeroReflection)
     }
 
+    /// d(hkl) in Å and its derivatives with respect to a, b, c (Å/Å) and α, β, γ (Å per
+    /// degree), for the cell refinement.
+    ///
+    /// # Errors
+    /// [`CrystError::ZeroReflection`] for hkl = (0, 0, 0).
+    pub fn d_spacing_and_derivatives(&self, hkl: Hkl) -> Result<(f64, [f64; 6]), CrystError> {
+        self.geometry
+            .d_spacing_and_derivatives(hkl)
+            .map_err(|_| CrystError::ZeroReflection)
+    }
+
     /// The same cell in PhaseSmith's representation.
-    #[allow(dead_code)] // used by the reflection generator (T3.2)
     pub(crate) fn to_backend(self) -> ps::UnitCell {
         let [a, b, c, alpha, beta, gamma] = self.parameters;
         ps::UnitCell {

@@ -10,6 +10,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+pressfit-core.workspace = true
 phasesmith-crystallography.workspace = true
 phasesmith-io.workspace = true
 moyo.workspace = true
@@ -17,7 +18,6 @@ thiserror.workspace = true
 
 [dev-dependencies]
 approx.workspace = true
-pressfit-core.workspace = true
 
 [lints]
 workspace = true
