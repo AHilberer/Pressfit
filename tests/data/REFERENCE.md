@@ -77,6 +77,25 @@ pondération par 1/σ² des positions ajustées. Variantes testées sur ces donn
 a = 3.976252 ± 0.000528 Å (1/σ² sur Q). La raie 200 tire la maille vers le haut (a = 3.9817 Å
 seule), probablement par contrainte non hydrostatique.
 
+### Fits de pics de Pressfit comparés à PDIndexer (T4.3)
+Mêmes réglages (pseudo-Voigt symétrique, fenêtre = position calculée du CSV ± 0,1°, fond linéaire,
+poids uniformes). Écart Pressfit − PDIndexer sur les positions :
+
+| Raie | 111 | 200 | 220 | 311 | 222 | 400 | 331 | 420 | 422 |
+|---|---|---|---|---|---|---|---|---|---|
+| Δx (10⁻³ °) | +0,02 | +0,65 | +0,02 | +2,4 | +0,36 | +7,9 | +1,2 | +0,69 | +1,5 |
+| Résidu relatif Pressfit / PDIndexer (%) | 0,033 / 0,17 | 0,010 / 0,92 | 0,017 / 0,063 | 0,027 / 0,26 | 0,020 / 0,056 | 0,022 / 0,055 | 0,0016 / 0,025 | 0,013 / 0,058 | 0,0032 / 0,019 |
+
+- 111 et 220 (fortes, isolées) : identiques à l'erreur près.
+- Ailleurs, le critère de PDIndexer lui-même (« Mean squared relative residual », indépendant de
+  l'échelle des intensités) est **plus bas pour Pressfit sur toutes les raies** : PDIndexer garde le
+  premier de ses onze jeux de valeurs initiales jugé suffisant, pas le meilleur. Sa fenêtre était
+  aussi centrée sur la maille du moment, inconnue, et non sur la maille affinée du CSV.
+- La colonne « Intensity » de PDIndexer n'est pas dans les unités du fichier (100 à 230 fois l'aire
+  ajustée sur `gold_dioptas.xy`), et sa capture montre des pics deux fois plus hauts que le fichier
+  (220 : ~6000 contre 2956) : PDIndexer transforme probablement le profil au chargement. Non élucidé ;
+  les intensités ne sont pas comparées.
+
 ### Encore à préciser (pour T7.2)
 - Paramètres exacts de Fratanduono21 pour Au dans PDIndexer (forme de l'EOS, V0 ou a0 utilisé) :
   à relever dans le manuel ou le code source de PDIndexer.
