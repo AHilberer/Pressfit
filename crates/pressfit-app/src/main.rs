@@ -3,6 +3,7 @@
 //! Usage: `pressfit [FILE.xy ...]`. Files given on the command line are loaded at start-up.
 
 mod app;
+mod plot;
 
 use app::PressfitApp;
 
