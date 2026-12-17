@@ -41,7 +41,7 @@ impl Axis {
     /// Whether `value` is a physically meaningful position on this axis.
     fn accepts(self, value: f64) -> bool {
         match self {
-            Axis::TwoTheta => (0.0..180.0).contains(&value),
+            Axis::TwoTheta => value > 0.0 && value < 180.0,
             Axis::DSpacing | Axis::Q => value > 0.0,
         }
     }
@@ -63,7 +63,7 @@ pub enum ProfileError {
     /// A NaN or infinite value.
     #[error("non-finite value in column `{column}` at index {index}")]
     NonFinite { column: &'static str, index: usize },
-    /// A position outside the valid range of the axis (2θ in [0, 180)°, d and q > 0).
+    /// A position outside the valid range of the axis (2θ in (0, 180)°, d and q > 0).
     #[error("position {value} at index {index} is out of range for axis {axis}")]
     OutOfRange {
         axis: &'static str,
@@ -386,7 +386,9 @@ mod tests {
         let err =
             Profile::new("p", Axis::DSpacing, vec![0.0, 1.0], vec![0.0; 2], None).unwrap_err();
         assert!(matches!(err, ProfileError::OutOfRange { index: 0, .. }));
-        assert!(Profile::new("p", Axis::TwoTheta, vec![0.0, 1.0], vec![0.0; 2], None).is_ok());
+        let err =
+            Profile::new("p", Axis::TwoTheta, vec![0.0, 1.0], vec![0.0; 2], None).unwrap_err();
+        assert!(matches!(err, ProfileError::OutOfRange { index: 0, .. }));
     }
 
     #[test]

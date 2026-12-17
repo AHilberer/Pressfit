@@ -15,6 +15,8 @@ pressfit-core = { path = "crates/pressfit-core" }
 pressfit-cryst = { path = "crates/pressfit-cryst" }
 pressfit-io = { path = "crates/pressfit-io" }
 thiserror = "2.0"
+approx = "0.7"
+proptest = "1.12"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

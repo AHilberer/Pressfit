@@ -123,8 +123,8 @@ Légende : **Livrable** = ce qui doit exister à la fin ; **Validation** = comme
 - [x] **T1.1 Modèle `Profile`.** x, y, σ optionnel (gardé si le fichier le fournit, non utilisé
   par défaut) ; axe d'origine (2θ, d ou q) ; λ optionnelle ; nom, chemin, métadonnées.
   Invariants vérifiés à la construction ; `window()` découpe une fenêtre de fit.
-- [ ] **T1.2 Conversions d'axes.** 2θ ↔ d ↔ q à λ donnée.
-  *Validation* : tests aller-retour et `proptest`.
+- [x] **T1.2 Conversions d'axes.** 2θ ↔ d ↔ q à λ donnée (module `axis`, `Profile::positions_on`).
+  *Validation* : tests aller-retour et `proptest`, positions calculées de PDIndexer pour Au.
 - [ ] **T1.3 Lecteur `.xy`.** En-têtes pyFAI et Dioptas (λ, unité d'axe 2θ/d/q), tolérant aux
   variantes (commentaires `#`, séparateurs espaces ou tabulations, colonne d'erreur optionnelle).
   Écrivain CSV pour les résultats.
@@ -271,3 +271,4 @@ Le Bail / Rietveld peut-être plus tard.
 | 2026-12-17 | T0.2 | Corpus Au comprimé (λ = 0.3738 Å) : `.xy` Dioptas et pyFAI (2θ, d), `Au.cif`, fit PDIndexer sur `gold_dioptas.xy` (a = 3.976715 ± 0.000644 Å, P = 16.033 GPa, Fratanduono21). Algorithme d'affinement PDIndexer reproduit exactement (moindres carrés sur 1/d², poids 1/sin²2θ, erreur × χ² réduit). `gold_pyFAI_d.xy` inexploitable pour un fit (pas de 2.7 Å en d). Détails : `tests/data/REFERENCE.md`. Prochaine tâche : T0.3 (CLAUDE.md) |
 | 2026-12-17 | T0.3 + replanification | `CLAUDE.md` (langues, règles métier, unités, architecture, tests, commandes). Priorités revues avec l'utilisateur : fit de maille, passage rapide entre structures et réglage manuel de la maille d'abord (nouvelle tâche T3.6) ; EOS repoussées en phase 7 (priorité basse), séquentiel et projet avancés en phases 5 et 6. Prochaine tâche : T1.1 (modèle `Profile`) |
 | 2026-12-17 | T1.1 | Type `Profile` dans `pressfit-core` (module `profile`) : colonnes x/y/σ, axe `TwoTheta`/`DSpacing`/`Q`, λ en Å optionnelle, nom, chemin, métadonnées ordonnées ; erreurs typées `ProfileError` (thiserror) ; positions strictement croissantes (entrée décroissante inversée) ; 12 tests. Décision 9 (pondération uniforme). Prochaine tâche : T1.2 (conversions d'axes) |
+| 2026-12-17 | T1.2 | Module `axis` de `pressfit-core` : fonctions 2θ↔d↔q (renvoient `None` hors domaine, ou si d < λ/2), `convert()` avec erreurs typées `AxisError` (λ manquante, hors domaine, inatteignable), `Profile::positions_on(axe)`. 2θ = 0 désormais refusé dans `Profile`. Tests : valeurs connues, colonne « Calculated X » de PDIndexer (Au, 1e-5°), 4 propriétés `proptest`. 21 tests dans core. Prochaine tâche : T1.3 (lecteur `.xy`) |

@@ -4,8 +4,10 @@
 //! axis conversions (2θ, d, q), peak profile functions and fitting, cell refinement and
 //! isothermal equations of state. Must stay free of any GUI dependency.
 
+pub mod axis;
 pub mod profile;
 
+pub use axis::AxisError;
 pub use profile::{Axis, Profile, ProfileError};
 
 /// Crate version, as declared in `Cargo.toml`.
