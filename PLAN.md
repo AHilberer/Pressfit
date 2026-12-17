@@ -93,7 +93,7 @@ Briques envisagées :
 | Moindres carrés non linéaires | `levenberg-marquardt` (sur nalgebra) ou implémentation maison |
 | Parallélisme | `rayon` |
 | Sérialisation | `serde`, `serde_json`, `toml` |
-| Cristallographie (groupes d'espace, CIF) | à choisir en T3.0 : `moyo`, `phasesmith-crystallography`, ou code maison |
+| Cristallographie (groupes d'espace, CIF) | `phasesmith-crystallography` + `moyo` (décision T3.0) ; lecteur CIF maison |
 | Parsing (en-têtes `.xy`) | écriture à la main |
 | Surveillance de dossier | `notify` |
 | Erreurs / journaux | `thiserror`, `anyhow`, `tracing` |
@@ -146,25 +146,32 @@ Légende : **Livrable** = ce qui doit exister à la fin ; **Validation** = comme
 > de maille** pour placer le premier essai (first guess). Les équations d'état passent après.
 
 ### Phase 3 — Cristallographie et réglage manuel de la maille
-- [ ] **T3.0 Choix de la bibliothèque (décision en suspens).** Évaluer `moyo` et
-  `phasesmith-crystallography` (utilisée par Dioptas) : licence, maintenance, couverture (230 groupes
-  et réglages, génération des réflexions, extinctions, multiplicités, lecture CIF, facteurs de
-  diffusion). Prototype sur Au, NaCl, Re (hexagonal) et une phase monoclinique. Si aucune ne convient,
-  table complète maison.
-  *Livrable* : note de décision dans ce fichier.
-- [ ] **T3.1 Maille.** Paramètres, tenseur métrique, réseau réciproque, d(hkl), volume, pour les 7
-  systèmes cristallins ; liste des paramètres libres selon le système (cubique : a ; hexagonal :
-  a, c ; etc.).
-- [ ] **T3.2 Groupes d'espace.** Selon T3.0 : intégration de la bibliothèque retenue ou table
-  maison ; génération des réflexions, extinctions et multiplicités.
-- [ ] **T3.3 Intensités X.** Facteurs de diffusion atomique (Waasmaier-Kirfel), facteur de structure,
-  facteur de Lorentz, polarisation (optionnelle : souvent déjà corrigée à l'intégration), Debye-Waller
-  isotrope → intensités relatives.
+- [x] **T3.0 Choix de la bibliothèque.** Évaluation de `moyo` et de PhaseSmith (C. Prescher, auteur
+  de Dioptas) sur un prototype hors dépôt : positions des 10 raies de Au identiques à PDIndexer,
+  multiplicités justes, NaCl (111 faible), Re (001 éteinte), extinctions P2₁/c et Ia-3d correctes,
+  symboles « Fm-3m », « P63/mmc », « P 1 21/c 1 », « R-3m:H »… reconnus, nombre de paramètres de maille
+  libres fourni. Décision (n° 5 du §4) : **`phasesmith-crystallography` pour les calculs + `moyo` pour
+  la table des 230 groupes**, sans le reste de PhaseSmith.
+- [ ] **T3.1 Maille et groupes d'espace dans `pressfit-cryst`.** Façade sur
+  `phasesmith-crystallography` (`UnitCell`, `SpaceGroup`) : maille, volume, d(hkl) ; **paramètres libres
+  selon le système** (contraintes métriques du groupe : cubique a ; hexagonal a, c ; monoclinique
+  a, b, c, β…) ; recherche du groupe par numéro, symbole Hermann-Mauguin court ou complet (avec ou
+  sans espaces, choix d'origine `:1`/`:2`, axes `H`/`R`) ou symbole de Hall, à partir de la table de
+  `moyo` (code de recherche écrit par nous, inspiré de `phasesmith-io`, licence MIT, mention
+  conservée).
+  *Validation* : les cas du prototype T3.0 deviennent des tests.
+- [ ] **T3.2 Réflexions.** Génération dans une plage 2θ/d (extinctions, multiplicités, familles
+  confondues comme 511/333), indices affichés sous forme lisible (111 plutôt que 1 -1 -1).
+  *Validation* : positions « Calculated X » de PDIndexer pour Au.
+- [ ] **T3.3 Intensités X.** Facteurs de diffusion Waasmaier-Kirfel et facteur de structure de
+  `phasesmith-crystallography` ; ajoutés par nous : facteur de Lorentz, polarisation (optionnelle :
+  souvent déjà corrigée à l'intégration), Debye-Waller isotrope → intensités relatives.
   *Validation* : comparaison avec PDIndexer ou VESTA sur 3 structures.
-- [ ] **T3.4 CIF et base.** Analyseur CIF (sous-ensemble utile : maille, groupe, atomes, occupations,
-  Biso/Uiso ; le groupe peut n'être donné que par son symbole, comme dans `tests/data/cif/Au.cif`),
-  export CIF. Base intégrée en TOML : étalons de pression, milieux transmetteurs (Ne, Ar, He, NaCl,
-  KCl…), étalons de calibration (CeO₂, LaB6, Si).
+- [ ] **T3.4 CIF et base.** Lecteur CIF écrit par nous (sous-ensemble utile : maille, groupe par
+  opérations, Hall, symbole H-M ou numéro, atomes, occupations, Biso/Uiso ; incertitudes `5.431(1)` ;
+  le groupe peut n'être donné que par son symbole, comme dans `tests/data/cif/Au.cif`), export CIF.
+  Base intégrée en TOML : étalons de pression, milieux transmetteurs (Ne, Ar, He, NaCl, KCl…),
+  étalons de calibration (CeO₂, LaB6, Si).
 - [ ] **T3.5 Interface cristaux : passer vite d'une structure à l'autre.** Liste des cristaux avec
   case d'affichage et couleur ; plusieurs cristaux superposés au profil ; un **cristal actif** (celui
   qu'on règle et qu'on ajuste) changé en un clic ou au clavier (↑/↓) ; recherche par nom ou formule ;
@@ -252,7 +259,7 @@ structures, caler la maille à la main, ajuster les raies et affiner la maille a
 | 2 | Plateformes | **Linux + Windows** |
 | 3 | Formats d'entrée | **`.xy`** (pyFAI / Dioptas) uniquement |
 | 4 | Automatisation | **Aucune** pour l'instant |
-| 5 | Groupes d'espace | **Bibliothèque externe, à confirmer** (`moyo` ou `phasesmith-crystallography`) : tâche T3.0 |
+| 5 | Groupes d'espace | **`phasesmith-crystallography`** (calculs : opérations, extinctions, multiplicités, facteurs de structure, facteurs de diffusion X) **+ `moyo`** (table des 230 groupes). **Uniquement ces deux bibliothèques** : pas de `phasesmith-io`/`-core`/`-model`/`-engine` (moteur d'affinement inutile, ~60 dépendances). Lecteur CIF et recherche par symbole écrits par nous. Versions fixées exactement (`=x.y.z`), mises à jour délibérées ; tout passe par `pressfit-cryst`, seul endroit à adapter si PhaseSmith (jeune, v0.9) change. Repli possible : `moyo` + code maison derrière la même façade |
 | 6 | Langue de l'interface | **Anglais** |
 | 7 | Licence | **MIT** |
 | 8 | Diffusion du code | **Dépôt privé** |
@@ -281,3 +288,4 @@ Le Bail / Rietveld peut-être plus tard.
 | 2026-12-17 | CI allégée | À la demande de l'utilisateur : la CI ne tourne plus que sous Linux à chaque push sur `main` touchant le code (format, clippy, tests en un seul job, ~1,5 min) ; les `.md` seuls ne la déclenchent pas ; un push plus récent annule le précédent. Windows seulement à la demande (`gh workflow run ci.yml`) et sur les tags `v*`. |
 | 2026-12-17 | T2.4 | Module `prefs.rs` + feature `persistence` d'eframe : fichiers récents (10, menu File ▸ Open Recent, fichiers absents grisés, « Clear list »), dossier du dernier fichier, dernière λ et unité Å/keV, axe par défaut du dialogue, axe et échelle log du graphique, panneaux affichés. eframe garde déjà taille/position de fenêtre et thème. Fichier : `~/.local/share/pressfit/` (Linux), `%APPDATA%\pressfit\data` (Windows). Champs manquants ou inconnus → valeurs par défaut. Les profils ne sont pas rouverts (ce sera le rôle du fichier projet, phase 6). **Phase 2 terminée.** Prochaine tâche : T3.0 (choix de la bibliothèque de cristallographie) |
 | 2026-12-17 | Retours sur la phase 2 | Essai par l'utilisateur. (1) Glisser-déposer inopérant sous Wayland : winit 0.30 ne le gère pas ; sous Linux, Pressfit passe par X11/XWayland (variable `PRESSFIT_WAYLAND=1` pour le Wayland natif, sans glisser-déposer). (2) Souris du graphique comme Dioptas : glisser gauche = zoom rectangle, clic droit = dézoom ×2, double-clic droit (ou gauche) = vue complète, molette = zoom, glisser molette = déplacement. (3) Dézoom et déplacement bornés à la boîte des courbes visibles (+5 %). |
+| 2026-12-17 | T3.0 | Prototype hors dépôt (Au, NaCl, Re, P2₁/c, Ia-3d, 14 symboles). PhaseSmith correct sur tous les cas (positions Au = PDIndexer). Choix de l'utilisateur : option B restreinte, `phasesmith-crystallography` (dépend seulement de rayon) + `moyo` ; CIF et recherche de symbole maison. Tâches T3.1–T3.4 réécrites en conséquence. Prochaine tâche : T3.1 |
