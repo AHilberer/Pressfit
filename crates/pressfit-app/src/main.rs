@@ -13,6 +13,7 @@ mod fitting;
 mod loading;
 mod plot;
 mod prefs;
+mod project;
 mod series;
 mod space_group_browser;
 

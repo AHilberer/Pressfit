@@ -180,7 +180,7 @@ pub fn run_fit(input: FitInput) -> FitSession {
 }
 
 /// Model and residual over every fit window (peaks fitted together share one window).
-fn curves(x: &[f64], y: &[f64], rows: &[FitRow]) -> Vec<FitCurve> {
+pub fn curves(x: &[f64], y: &[f64], rows: &[FitRow]) -> Vec<FitCurve> {
     let mut windows: Vec<((f64, f64), Vec<&FittedPeak>)> = Vec::new();
     for fit in rows.iter().filter_map(FitRow::fitted) {
         match windows.iter_mut().find(|(w, _)| *w == fit.window) {

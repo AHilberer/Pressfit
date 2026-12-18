@@ -24,6 +24,7 @@ use crate::plot::{
     Readout,
 };
 use crate::prefs::{self, Preferences};
+use crate::project::{self, ProjectEvent, ProjectFile, ProjectJob, Session, SessionView};
 use crate::series::{SeriesAction, SeriesWindow};
 
 const QUIT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Q);
@@ -31,6 +32,11 @@ const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O)
 const LIBRARY: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::L);
 const IMPORT_CIF: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::I);
 const REMOVE_PROFILE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Backspace);
+const OPEN_PROJECT: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::O);
+const SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
+const SAVE_AS: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::S);
 
 /// Range accepted for the saved interface scale.
 const UI_SCALE_MIN: f32 = 0.7;
@@ -109,6 +115,15 @@ pub struct PressfitApp {
     batch: Option<BatchRun>,
     batch_job: BatchJob,
     series_window: SeriesWindow,
+    /// File of the project, once opened or saved: where Save writes.
+    project_path: Option<PathBuf>,
+    project_job: ProjectJob,
+    /// Project to open at the next frame (asked where no egui context is at hand).
+    project_to_open: Option<PathBuf>,
+    /// File chosen in the save dialog, saved at the next frame.
+    project_to_save: Option<PathBuf>,
+    /// Project waiting for the user to confirm that it replaces the session.
+    confirm_open: Option<PathBuf>,
     /// Scale of the whole interface (egui zoom factor; Ctrl+= and Ctrl+- change it too).
     ui_scale: f32,
     /// The saved scale has been given to egui (done on the first frame).
@@ -156,6 +171,11 @@ impl PressfitApp {
             batch: None,
             batch_job: BatchJob::default(),
             series_window: SeriesWindow::default(),
+            project_path: None,
+            project_job: ProjectJob::default(),
+            project_to_open: None,
+            project_to_save: None,
+            confirm_open: None,
             ui_scale: Preferences::default().ui_scale,
             ui_scale_applied: false,
         }
@@ -206,7 +226,13 @@ impl PressfitApp {
 
     /// Reads `.xy` files. Complete files are added at once; files lacking their axis or
     /// wavelength wait for the "missing information" dialog. Results go to the status bar.
+    /// A project (`.pfit`) among them is opened instead, at the next frame.
     pub fn load_files(&mut self, paths: &[PathBuf]) {
+        let (projects, paths): (Vec<&PathBuf>, Vec<&PathBuf>) =
+            paths.iter().partition(|path| project::is_project(path));
+        if let Some(&path) = projects.first() {
+            self.project_to_open = Some(path.clone());
+        }
         if paths.is_empty() {
             return;
         }
@@ -604,10 +630,234 @@ impl PressfitApp {
             .open(ctx, self.last_dir.clone(), FileRequest::OpenCif);
     }
 
+    fn open_project_dialog(&mut self, ctx: &egui::Context) {
+        let directory = self.project_directory();
+        self.file_picker
+            .open(ctx, directory, FileRequest::OpenProject);
+    }
+
+    /// Folder of the project, else of the last loaded file.
+    fn project_directory(&self) -> Option<PathBuf> {
+        self.project_path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+            .or_else(|| self.last_dir.clone())
+    }
+
+    /// Why a project cannot be opened or saved right now, if it cannot.
+    fn project_blocker(&self) -> Option<&'static str> {
+        if self.project_job.is_running() {
+            Some("A project is being opened or saved")
+        } else if self.fit_job.is_running() || self.batch_job.is_running() {
+            Some("Wait for the running fit to finish")
+        } else {
+            None
+        }
+    }
+
+    /// Opens a project in the background; asks first if it would replace a session.
+    fn open_project(&mut self, ctx: &egui::Context, path: PathBuf, confirmed: bool) {
+        if let Some(reason) = self.project_blocker() {
+            self.status = Some((StatusKind::Warning, reason.to_owned()));
+            return;
+        }
+        if !confirmed && (!self.profiles.is_empty() || !self.crystals.is_empty()) {
+            self.confirm_open = Some(path);
+            return;
+        }
+        self.status = Some((StatusKind::Info, format!("Opening {}…", file_name(&path))));
+        self.project_job.open(ctx, path);
+    }
+
+    fn confirm_open_dialog(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.confirm_open.clone() else {
+            return;
+        };
+        let mut answer = None;
+        let response = egui::Modal::new(egui::Id::unique("confirm_open_project")).show(ctx, |ui| {
+            ui.set_max_width(380.0);
+            ui.label(RichText::new("Open project").strong());
+            ui.label(format!(
+                "Open {} in place of the current session?",
+                file_name(&path)
+            ));
+            ui.weak("Profiles, crystals and fits not saved in a project will be lost.");
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if ui.button("Open").clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                    answer = Some(true);
+                }
+                if ui.button("Cancel").clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+        if response.should_close() && answer.is_none() {
+            answer = Some(false);
+        }
+        match answer {
+            Some(true) => {
+                self.confirm_open = None;
+                self.open_project(ctx, path, true);
+            }
+            Some(false) => self.confirm_open = None,
+            None => {}
+        }
+    }
+
+    /// Saves to the project file, or asks for one.
+    fn save_project(&mut self, ctx: &egui::Context) {
+        match self.project_path.clone() {
+            Some(path) => self.start_save(ctx, path),
+            None => self.save_project_as(ctx),
+        }
+    }
+
+    fn save_project_as(&mut self, ctx: &egui::Context) {
+        if let Some(reason) = self.project_blocker() {
+            self.status = Some((StatusKind::Warning, reason.to_owned()));
+            return;
+        }
+        let file_name = self
+            .project_path
+            .as_deref()
+            .map_or_else(|| format!("project.{}", project::EXTENSION), file_name);
+        let directory = self.project_directory();
+        self.file_picker
+            .open(ctx, directory, FileRequest::SaveProject { file_name });
+    }
+
+    /// Writes the session to `path` (`.pfit` added if missing) in the background.
+    fn start_save(&mut self, ctx: &egui::Context, path: PathBuf) {
+        if let Some(reason) = self.project_blocker() {
+            self.status = Some((StatusKind::Warning, reason.to_owned()));
+            return;
+        }
+        if self.profiles.is_empty() && self.crystals.is_empty() {
+            self.status = Some((StatusKind::Warning, "Nothing to save".to_owned()));
+            return;
+        }
+        let path = if project::is_project(&path) {
+            path
+        } else {
+            let mut name = path.into_os_string();
+            name.push(format!(".{}", project::EXTENSION));
+            PathBuf::from(name)
+        };
+        let project = ProjectFile::from_session(&self.session_view());
+        self.status = Some((StatusKind::Info, format!("Saving {}…", file_name(&path))));
+        self.project_job.save(ctx, path, project);
+    }
+
+    /// The parts of the application a project holds.
+    fn session_view(&self) -> SessionView<'_> {
+        SessionView {
+            profiles: self
+                .profiles
+                .iter()
+                .map(|e| (&e.profile, e.color, e.visible))
+                .collect(),
+            selected: self.selected,
+            crystals: &self.crystals,
+            active_crystal: self.active_crystal,
+            axis: self.plot.axis,
+            log_scale: self.plot.log_scale,
+            offset: self.plot.offset,
+            fit_settings: &self.fit_settings,
+            intensity_options: self.intensity_options,
+            show_fit_panel: self.show_fit_panel,
+            fit: self.fit_session.as_ref(),
+            series: self.batch.as_ref(),
+        }
+    }
+
+    fn finish_project_job(&mut self, ctx: &egui::Context, event: ProjectEvent) {
+        match event {
+            ProjectEvent::Saved(path, Ok(())) => {
+                self.status = Some((StatusKind::Info, format!("Saved {}", file_name(&path))));
+                self.set_project_path(ctx, path);
+            }
+            ProjectEvent::Opened(path, Ok(file)) => match file.into_session() {
+                Ok(session) => {
+                    let summary = format!(
+                        "Opened {}: {} profile(s), {} crystal(s)",
+                        file_name(&path),
+                        session.profiles.len(),
+                        session.crystals.len()
+                    );
+                    self.apply_session(session);
+                    self.status = Some((StatusKind::Info, summary));
+                    self.set_project_path(ctx, path);
+                }
+                Err(e) => {
+                    self.status = Some((StatusKind::Error, format!("{}: {e:#}", file_name(&path))));
+                }
+            },
+            ProjectEvent::Saved(_, Err(e)) | ProjectEvent::Opened(_, Err(e)) => {
+                self.status = Some((StatusKind::Error, format!("{e:#}")));
+            }
+        }
+    }
+
+    /// Remembers the project file (Save writes there) and shows it in the window title.
+    fn set_project_path(&mut self, ctx: &egui::Context, path: PathBuf) {
+        self.last_dir = path.parent().map(Path::to_path_buf);
+        prefs::push_recent(&mut self.recent_files, &path);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!(
+            "{} — Pressfit",
+            file_name(&path)
+        )));
+        self.project_path = Some(path);
+    }
+
+    /// Replaces the session by the one of a project.
+    fn apply_session(&mut self, session: Session) {
+        self.profiles = session
+            .profiles
+            .into_iter()
+            .map(|(profile, color, visible)| LoadedProfile {
+                profile,
+                color,
+                visible,
+            })
+            .collect();
+        self.selected = session.selected;
+        self.crystals = session.crystals;
+        self.set_active_crystal(session.active_crystal);
+        self.plot.axis = session.axis;
+        self.plot.log_scale = session.log_scale;
+        self.plot.offset = session.offset;
+        self.drawn_axis = None;
+        self.pointer = None;
+        self.skipped.clear();
+        self.fit_settings = session.fit_settings;
+        self.intensity_options = session.intensity_options;
+        self.show_fit_panel = session.show_fit_panel;
+        self.fit_session = session.fit;
+        self.batch = session.series;
+        self.hovered_line = None;
+        self.pressed_on_line = false;
+        self.structure_editor = StructureEditor::default();
+        let series_open = self.series_window.open && self.batch.is_some();
+        self.series_window = SeriesWindow::default();
+        self.series_window.open = series_open;
+    }
+
     fn handle_file_answer(&mut self, request: FileRequest, files: Vec<PathBuf>) {
         match request {
             FileRequest::OpenProfiles => self.load_files(&files),
             FileRequest::OpenCif => self.import_cifs(&files),
+            FileRequest::OpenProject => {
+                if let Some(path) = files.first() {
+                    self.project_to_open = Some(path.clone());
+                }
+            }
+            FileRequest::SaveProject { .. } => {
+                if let Some(path) = files.first() {
+                    self.project_to_save = Some(path.clone());
+                }
+            }
             FileRequest::SaveCif { crystal, .. } => {
                 if let Some(path) = files.first() {
                     self.export_cif(crystal, path);
@@ -1178,8 +1428,18 @@ impl PressfitApp {
         if ui.input_mut(|i| i.consume_shortcut(&QUIT)) {
             ui.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+        // Shift variants first: Ctrl+O also matches Ctrl+Shift+O.
+        if ui.input_mut(|i| i.consume_shortcut(&OPEN_PROJECT)) {
+            self.open_project_dialog(ui.ctx());
+        }
         if ui.input_mut(|i| i.consume_shortcut(&OPEN)) {
             self.open_dialog(ui.ctx());
+        }
+        if ui.input_mut(|i| i.consume_shortcut(&SAVE_AS)) {
+            self.save_project_as(ui.ctx());
+        }
+        if ui.input_mut(|i| i.consume_shortcut(&SAVE)) {
+            self.save_project(ui.ctx());
         }
         if ui.input_mut(|i| i.consume_shortcut(&IMPORT_CIF)) {
             self.open_cif_dialog(ui.ctx());
@@ -1202,6 +1462,15 @@ impl PressfitApp {
         }
         if let Some(session) = self.fit_job.poll() {
             self.finish_fit(session);
+        }
+        if let Some(event) = self.project_job.poll() {
+            self.finish_project_job(ui.ctx(), event);
+        }
+        if let Some(path) = self.project_to_open.take() {
+            self.open_project(ui.ctx(), path, false);
+        }
+        if let Some(path) = self.project_to_save.take() {
+            self.start_save(ui.ctx(), path);
         }
         self.poll_series();
         self.follow_series_selection();
@@ -1282,6 +1551,7 @@ impl PressfitApp {
         ) {
             self.handle_series_action(ui.ctx(), action);
         }
+        self.confirm_open_dialog(ui.ctx());
         drop_overlay(ui.ctx());
     }
 
@@ -1293,7 +1563,33 @@ impl PressfitApp {
                 if ui.add_enabled(!self.file_picker.is_open(), open).clicked() {
                     self.open_dialog(ui.ctx());
                 }
+                let open_project = egui::Button::new("Open Project…")
+                    .shortcut_text(ui.ctx().format_shortcut(&OPEN_PROJECT));
+                if ui
+                    .add_enabled(!self.file_picker.is_open(), open_project)
+                    .clicked()
+                {
+                    self.open_project_dialog(ui.ctx());
+                }
                 self.recent_menu(ui);
+                ui.separator();
+                let idle = !self.file_picker.is_open() && !self.project_job.is_running();
+                let save = egui::Button::new("Save Project")
+                    .shortcut_text(ui.ctx().format_shortcut(&SAVE));
+                if ui
+                    .add_enabled(idle, save)
+                    .on_hover_text(
+                        "Profiles with their data, crystals, fits and series, in one .pfit file",
+                    )
+                    .clicked()
+                {
+                    self.save_project(ui.ctx());
+                }
+                let save_as = egui::Button::new("Save Project As…")
+                    .shortcut_text(ui.ctx().format_shortcut(&SAVE_AS));
+                if ui.add_enabled(idle, save_as).clicked() {
+                    self.save_project_as(ui.ctx());
+                }
                 ui.separator();
                 let can_remove = self.profile_removal_blocker().is_none();
                 let remove = egui::Button::new("Remove Profile")
@@ -2475,6 +2771,81 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         panic!("the series did not finish");
+    }
+
+    /// T6.1: profiles, crystals, settings, a fit and a series survive a save and a reopen. The
+    /// fits are read back, not run again; the refinements recomputed from them are identical.
+    #[test]
+    fn project_round_trip() {
+        let ctx = egui::Context::default();
+        let mut app = PressfitApp::new(&ctx);
+        load_compression_series(&mut app, 2, 0.003);
+        app.load_files(&[corpus("gold_pyFAI.xy")]);
+        add_from_library(&mut app, "NaCl (B1)");
+        add_from_library(&mut app, "Au");
+        app.crystals[1]
+            .set_cell(pressfit_cryst::UnitCell::cubic(3.977).unwrap())
+            .unwrap();
+        app.crystals[1].excluded.insert("511 + 333".to_owned());
+        app.crystals[0].visible = false;
+        app.profiles[1].visible = false;
+        app.fit_settings.shape = pressfit_core::PeakShape::SplitPseudoVoigt;
+        app.start_series(&ctx);
+        wait_for_series(&mut app);
+        app.selected = Some(2);
+        app.start_fit(&ctx);
+        wait_for_fit(&mut app);
+        app.plot.axis = Axis::DSpacing;
+        app.plot.offset = 0.2;
+        let saved = ProjectFile::from_session(&app.session_view());
+
+        let path = std::env::temp_dir().join(format!("pressfit-test-{}.pfit", std::process::id()));
+        project::write(&path, &saved).unwrap();
+        let read = project::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(read, saved);
+
+        let mut reopened = PressfitApp::new(&ctx);
+        reopened.apply_session(read.into_session().unwrap());
+        assert_eq!(ProjectFile::from_session(&reopened.session_view()), saved);
+        assert_eq!(reopened.profiles[2].profile, app.profiles[2].profile);
+        assert_eq!(reopened.crystals[1].crystal, app.crystals[1].crystal);
+        assert_eq!(reopened.active_crystal, Some(1));
+        let (before, after) = (
+            app.fit_session.as_ref().unwrap(),
+            reopened.fit_session.as_ref().unwrap(),
+        );
+        assert!(after.refined_cell().is_some());
+        assert_eq!(after.refinement, before.refinement);
+        assert_eq!(after.curves, before.curves);
+        let (before, after) = (
+            app.batch.as_ref().unwrap(),
+            reopened.batch.as_ref().unwrap(),
+        );
+        assert_eq!(after.done(), 3);
+        for (a, b) in before.entries.iter().zip(&after.entries) {
+            let (a, b) = (a.as_ref().unwrap(), b.as_ref().unwrap());
+            assert!(b.refined_cell().is_some());
+            assert_eq!(a.refined_cell(), b.refined_cell());
+        }
+    }
+
+    /// A project is opened at once in an empty session; over a session, only once confirmed.
+    #[test]
+    fn opening_a_project_over_a_session_asks_first() {
+        let ctx = egui::Context::default();
+        let mut app = PressfitApp::new(&ctx);
+        let path = PathBuf::from("/nowhere/run.pfit");
+        app.open_project(&ctx, path.clone(), false);
+        assert!(app.confirm_open.is_none() && app.project_job.is_running());
+
+        let mut app = PressfitApp::new(&ctx);
+        app.load_files(&[corpus("gold_pyFAI.xy"), path.clone()]);
+        assert_eq!(app.profiles.len(), 1);
+        assert_eq!(app.project_to_open.as_ref(), Some(&path));
+        app.open_project(&ctx, path.clone(), false);
+        assert_eq!(app.confirm_open.as_ref(), Some(&path));
+        assert!(!app.project_job.is_running());
     }
 
     /// T5.1: fit Au on the three gold profiles, chained; the fit panel follows

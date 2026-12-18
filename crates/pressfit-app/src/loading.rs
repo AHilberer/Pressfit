@@ -258,6 +258,13 @@ pub enum FileRequest {
     OpenProfiles,
     /// Import crystal structures from CIF files.
     OpenCif,
+    /// Open a project (`.pfit`).
+    OpenProject,
+    /// Save the session as a project, under a suggested file name.
+    SaveProject {
+        /// Suggested file name.
+        file_name: String,
+    },
     /// Save a crystal of the session as CIF, under a suggested file name.
     SaveCif {
         /// Index of the crystal in the session list.
@@ -304,9 +311,24 @@ impl FilePicker {
                 FileRequest::OpenProfiles => dialog
                     .set_title("Open integrated profiles")
                     .add_filter("Integrated profiles (.xy)", &["xy", "XY"])
+                    .add_filter("Pressfit project (.pfit)", &["pfit"])
                     .add_filter("All files", &["*"])
                     .pick_files()
                     .unwrap_or_default(),
+                FileRequest::OpenProject => dialog
+                    .set_title("Open project")
+                    .add_filter("Pressfit project (.pfit)", &["pfit", "PFIT"])
+                    .add_filter("All files", &["*"])
+                    .pick_file()
+                    .into_iter()
+                    .collect(),
+                FileRequest::SaveProject { file_name } => dialog
+                    .set_title("Save project")
+                    .add_filter("Pressfit project (.pfit)", &["pfit"])
+                    .set_file_name(file_name)
+                    .save_file()
+                    .into_iter()
+                    .collect(),
                 FileRequest::OpenCif => dialog
                     .set_title("Import crystal structures")
                     .add_filter("Crystallographic Information File (.cif)", &["cif", "CIF"])

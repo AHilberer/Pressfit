@@ -30,6 +30,9 @@ egui_plot = "0.39"
 rfd = "0.18"
 serde = { version = "1", features = ["derive"] }
 toml = "1"
+# Project files: JSON with exact float round trip, gzip-compressed (pure-Rust backend).
+serde_json = { version = "1", features = ["float_roundtrip"] }
+flate2 = "1"
 winit = { version = "0.30", default-features = false, features = ["x11"] }
 egui_kittest = "0.38"
 egui_system_font_provider = "0.38"

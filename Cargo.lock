@@ -3020,12 +3020,14 @@ dependencies = [
  "egui_kittest",
  "egui_plot",
  "egui_system_font_provider",
+ "flate2",
  "image",
  "pressfit-core",
  "pressfit-cryst",
  "pressfit-io",
  "rfd",
  "serde",
+ "serde_json",
  "winit",
 ]
 

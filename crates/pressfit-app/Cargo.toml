@@ -19,6 +19,8 @@ pressfit-io.workspace = true
 pressfit-cryst.workspace = true
 eframe = { workspace = true, features = ["persistence"] }
 serde.workspace = true
+serde_json.workspace = true
+flate2.workspace = true
 egui_plot.workspace = true
 rfd.workspace = true
 anyhow.workspace = true
