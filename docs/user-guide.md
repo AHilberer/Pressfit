@@ -132,8 +132,8 @@ started from several initial guesses and the best one is kept.
 The table gives, for each line, the calculated and observed positions, the error (1σ), their
 difference, the FWHM, the integrated area, the weight in the refinement and **R**, the mean
 squared relative residual of the window, in %. Untick a line to leave it out of the next fit
-and of the refinement; the refinement is updated at once. **Copy** puts the table on the
-clipboard (tab-separated), **Export CSV…** writes it to a file.
+and of the refinement; the refinement is updated at once. **Copy** puts the fitted lines on
+the clipboard (tab-separated), **Export CSV…** writes them to a file.
 
 Errors come from the covariance of the least-squares fit, scaled by the reduced χ² of the
 window: profile intensities are normalised values, not counts, so the error scale is estimated
@@ -192,9 +192,11 @@ history. Undo is unavailable while a fit or a series runs.
 
 ## Exported files
 
-All exports are plain text; numbers are written with full precision.
+All exports are plain ASCII text: symbols are spelled out (`sigma`, `2theta (deg)`, `A^3`) so
+that any program reads them. Numbers are written with full precision.
 
-- **Fit table** (Fit panel ▸ Export CSV…): one row per line: ticked, hkl, calculated and
+- **Fit table** (Fit panel ▸ Export CSV…): one row per fitted line (lines that were not
+  fitted are left out): ticked, hkl, calculated and
   observed position, error, difference, FWHM, area, weight, relative residual. Positions are in
   the unit of the profile axis.
 - **Series** (Series ▸ Export CSV…): one row per profile: status, free cell parameters and

@@ -1477,13 +1477,12 @@ impl PressfitApp {
         let session = self.fit_session.as_ref()?;
         let cell = self.fit_cell().unwrap_or(session.start_cell);
         let table = session.table(&cell, separator);
-        Some(
-            table
-                .iter()
-                .map(|row| row.join(&separator.to_string()))
-                .collect::<Vec<_>>()
-                .join("\n"),
-        )
+        let text = table
+            .iter()
+            .map(|row| row.join(&separator.to_string()))
+            .collect::<Vec<_>>()
+            .join("\n");
+        Some(pressfit_io::to_ascii(&text))
     }
 
     /// Names of the profiles of the series, in series order.
@@ -3524,7 +3523,10 @@ mod tests {
         app.handle_fit_action(&ctx, FitAction::ApplyCell);
         assert_eq!(*app.crystals[0].crystal.cell(), refined);
         assert_eq!(app.crystals[0].last_refined, Some(refined));
+        // Fitted then unticked, 511 + 333 stays in the table; the text is plain ASCII.
         let text = app.fit_table_text('\t').unwrap();
+        assert!(text.is_ascii());
+        assert!(text.starts_with("Checked\thkl\tCalculated 2theta (deg)\t"));
         assert_eq!(text.lines().count(), 11);
         assert!(
             text.lines()

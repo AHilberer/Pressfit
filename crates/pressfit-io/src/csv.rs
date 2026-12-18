@@ -2,6 +2,8 @@
 //!
 //! Fields are comma-separated and quoted only when needed (RFC 4180). Numbers are written with
 //! Rust's shortest round-trip representation, so reading them back gives the exact same `f64`.
+//! Files are plain ASCII: symbols are spelled out ([`to_ascii`]), so that any spreadsheet or
+//! plotting program reads them whatever encoding it assumes.
 
 use std::io::{self, Write};
 
@@ -61,7 +63,7 @@ fn write_record<W: Write, F: AsRef<str>>(
         if i > 0 {
             out.write_all(b",")?;
         }
-        let field = field.as_ref();
+        let field = to_ascii(field.as_ref());
         if field.contains([',', '"', '\n', '\r']) {
             write!(out, "\"{}\"", field.replace('"', "\"\""))?;
         } else {
@@ -69,6 +71,65 @@ fn write_record<W: Write, F: AsRef<str>>(
         }
     }
     out.write_all(b"\n")
+}
+
+/// ASCII version of a text: Greek letters and unit symbols are spelled out ("σ" → "sigma",
+/// "2θ (°)" → "2theta (deg)", "Å⁻¹" → "A^-1"), accents are dropped, and any other non-ASCII
+/// character becomes "_".
+#[must_use]
+pub fn to_ascii(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_ascii() {
+            out.push(c);
+            continue;
+        }
+        let replacement = match c {
+            'α' => "alpha",
+            'β' => "beta",
+            'γ' => "gamma",
+            'δ' | 'Δ' => "delta",
+            'η' => "eta",
+            'θ' => "theta",
+            'λ' => "lambda",
+            'μ' | 'µ' => "u",
+            'σ' => "sigma",
+            'χ' => "chi",
+            'Å' => "A",
+            '°' => "deg",
+            '⁻' => "^-",
+            '¹' => "1",
+            '²' => "^2",
+            '³' => "^3",
+            '−' | '–' | '—' => "-",
+            '×' => "x",
+            '±' => "+/-",
+            '·' => ".",
+            '…' => "...",
+            '\u{a0}' | '\u{202f}' => " ",
+            'à' | 'á' | 'â' | 'ä' | 'ã' | 'å' => "a",
+            'À' | 'Á' | 'Â' | 'Ä' | 'Ã' => "A",
+            'ç' => "c",
+            'Ç' => "C",
+            'é' | 'è' | 'ê' | 'ë' => "e",
+            'É' | 'È' | 'Ê' | 'Ë' => "E",
+            'í' | 'ì' | 'î' | 'ï' => "i",
+            'Í' | 'Ì' | 'Î' | 'Ï' => "I",
+            'ñ' => "n",
+            'Ñ' => "N",
+            'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'ø' => "o",
+            'Ó' | 'Ò' | 'Ô' | 'Ö' | 'Õ' | 'Ø' => "O",
+            'ú' | 'ù' | 'û' | 'ü' => "u",
+            'Ú' | 'Ù' | 'Û' | 'Ü' => "U",
+            'ý' | 'ÿ' => "y",
+            'ß' => "ss",
+            'æ' => "ae",
+            'œ' => "oe",
+            _ => "_",
+        };
+        out.push_str(replacement);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -82,7 +143,7 @@ mod tests {
         write_csv(&mut buf, &["hkl", "2θ (°)"], rows).unwrap();
         assert_eq!(
             String::from_utf8(buf).unwrap(),
-            "hkl,2θ (°)\n1 1 1,9.3385\n\"a,b\",\"say \"\"hi\"\"\"\n"
+            "hkl,2theta (deg)\n1 1 1,9.3385\n\"a,b\",\"say \"\"hi\"\"\"\n"
         );
     }
 
@@ -102,7 +163,7 @@ mod tests {
         write_profile_csv(&mut buf, &p, Axis::DSpacing).unwrap();
         let text = String::from_utf8(buf).unwrap();
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines[0], "d (Å),intensity,sigma");
+        assert_eq!(lines[0], "d (A),intensity,sigma");
         let first: Vec<f64> = lines[1].split(',').map(|v| v.parse().unwrap()).collect();
         assert_eq!(
             first,
@@ -115,5 +176,24 @@ mod tests {
             write_profile_csv(Vec::new(), &no_lambda, Axis::Q),
             Err(CsvError::Axis(_))
         ));
+    }
+
+    #[test]
+    fn spells_out_symbols() {
+        assert_eq!(to_ascii("q (Å⁻¹)"), "q (A^-1)");
+        assert_eq!(to_ascii("V (Å³)"), "V (A^3)");
+        assert_eq!(to_ascii("σ α (°)"), "sigma alpha (deg)");
+        assert_eq!(to_ascii("Échantillon 1−2"), "Echantillon 1-2");
+        assert_eq!(to_ascii("日"), "_");
+        assert_eq!(to_ascii("plain, text"), "plain, text");
+    }
+
+    #[test]
+    fn writes_only_ascii() {
+        let mut buf = Vec::new();
+        write_csv(&mut buf, &["σ V (Å³)"], [["η 0.5 ± 0.1"]]).unwrap();
+        let text = String::from_utf8(buf).unwrap();
+        assert!(text.is_ascii());
+        assert_eq!(text, "sigma V (A^3)\neta 0.5 +/- 0.1\n");
     }
 }

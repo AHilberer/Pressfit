@@ -288,8 +288,8 @@ fn page(ui: &mut egui::Ui, topic: Topic) {
                 ui,
                 "The table lists each line with its fitted position, width and error. Untick \
                  a line to leave it out of the fit and the refinement; the box in the header \
-                 ticks or unticks them all. Copy puts the table on the clipboard \
-                 (tab-separated, for a spreadsheet); Export CSV… writes it to a file.",
+                 ticks or unticks them all. Copy puts the fitted lines on the clipboard \
+                 (tab-separated, for a spreadsheet); Export CSV… writes them to a file.",
             );
             text(
                 ui,

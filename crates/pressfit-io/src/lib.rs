@@ -6,7 +6,7 @@
 pub mod csv;
 pub mod xy;
 
-pub use csv::{CsvError, write_csv, write_profile_csv};
+pub use csv::{CsvError, to_ascii, write_csv, write_profile_csv};
 pub use xy::{XyData, XyError, parse_xy, read_xy, read_xy_data};
 
 /// Crate version, as declared in `Cargo.toml`.

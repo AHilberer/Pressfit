@@ -300,7 +300,8 @@ impl FitSession {
         convert(d, Axis::DSpacing, self.axis, self.wavelength).ok()
     }
 
-    /// Table as text (tab-separated for the clipboard, or comma-separated).
+    /// The fitted lines as a table, header row first (`separator`: the field separator it will
+    /// be written with, removed from the labels). Lines that were not fitted are left out.
     pub fn table(&self, cell: &UnitCell, separator: char) -> Vec<Vec<String>> {
         let unit = self.axis.label();
         let mut table = vec![
@@ -309,7 +310,7 @@ impl FitSession {
                 "hkl",
                 &format!("Calculated {unit}"),
                 &format!("Observed {unit}"),
-                "Error (1σ)",
+                "Error (1 sigma)",
                 "Observed - calculated",
                 "FWHM",
                 "Area",
@@ -321,7 +322,10 @@ impl FitSession {
         ];
         let number = |v: Option<f64>| v.map_or_else(String::new, |v| format!("{v}"));
         for row in &self.rows {
-            let fit = row.fitted();
+            let Some(fit) = row.fitted() else {
+                continue;
+            };
+            let fit = Some(fit);
             let calculated = self.calculated_on(row, cell);
             let observed = fit.map(|f| f.peak.position());
             table.push(vec![
@@ -839,9 +843,10 @@ mod tests {
         // Same chain as the pressfit-cryst test: a = 3.976359 ± 0.000591 Å.
         approx::assert_relative_eq!(refinement.cell.a(), 3.976359, epsilon = 2e-6);
         let table = session.table(&refinement.cell, '\t');
-        assert_eq!(table.len(), 11);
+        // Header and the 9 fitted lines: 511 + 333, not fitted, is left out.
+        assert_eq!(table.len(), 10);
         assert_eq!(table[1][1], "111");
-        assert_eq!(table[10][0], "false");
-        assert!(table[10][3].is_empty());
+        assert!(table[1..].iter().all(|row| !row[3].is_empty()));
+        assert!(!table.iter().any(|row| row[1] == "511 + 333"));
     }
 }
