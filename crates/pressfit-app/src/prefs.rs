@@ -62,6 +62,8 @@ pub struct Preferences {
     pub full_height_lines: bool,
     pub show_profiles: bool,
     pub show_inspector: bool,
+    /// Scale of the whole interface (egui zoom factor).
+    pub ui_scale: f32,
 }
 
 impl Default for Preferences {
@@ -79,6 +81,7 @@ impl Default for Preferences {
             full_height_lines: false,
             show_profiles: true,
             show_inspector: true,
+            ui_scale: 1.15,
         }
     }
 }

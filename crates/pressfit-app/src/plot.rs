@@ -576,7 +576,7 @@ fn crystal_bars(
                 } else {
                     overlay.color.gamma_multiply(0.7)
                 },
-                width: if overlay.active { 2.0 } else { 1.2 },
+                width: if overlay.active { 3.0 } else { 2.0 },
                 hkl: line.label.clone(),
                 label: format!(
                     "{} {}\nd {:.5} Å{intensity}",
@@ -599,7 +599,7 @@ fn draw_bars(ui: &egui::Ui, transform: &PlotTransform, bars: &[Bar], settings: &
             // Only the bar itself can be grabbed: the extension is a guide for the eye.
             painter.line_segment(
                 [egui::pos2(bar.x, bar.top), egui::pos2(bar.x, frame.top())],
-                egui::Stroke::new(1.0, bar.color.gamma_multiply(FULL_HEIGHT_ALPHA)),
+                egui::Stroke::new(bar.width, bar.color.gamma_multiply(FULL_HEIGHT_ALPHA)),
             );
         }
         painter.line_segment(

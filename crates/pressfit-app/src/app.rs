@@ -32,6 +32,10 @@ const LIBRARY: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key:
 const IMPORT_CIF: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::I);
 const REMOVE_PROFILE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Backspace);
 
+/// Range of the interface scale offered in the View menu.
+const UI_SCALE_MIN: f32 = 0.7;
+const UI_SCALE_MAX: f32 = 2.0;
+
 /// A line of the active crystal being dragged on the plot.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct LineDrag {
@@ -105,6 +109,10 @@ pub struct PressfitApp {
     batch: Option<BatchRun>,
     batch_job: BatchJob,
     series_window: SeriesWindow,
+    /// Scale of the whole interface (egui zoom factor; Ctrl+= and Ctrl+- change it too).
+    ui_scale: f32,
+    /// The saved scale has been given to egui (done on the first frame).
+    ui_scale_applied: bool,
     /// The left button went down over a line of the active crystal and is still held: the
     /// gesture grabs the line even if the pointer leaves it before the drag is recognised.
     pressed_on_line: bool,
@@ -148,6 +156,8 @@ impl PressfitApp {
             batch: None,
             batch_job: BatchJob::default(),
             series_window: SeriesWindow::default(),
+            ui_scale: Preferences::default().ui_scale,
+            ui_scale_applied: false,
         }
     }
 
@@ -171,6 +181,7 @@ impl PressfitApp {
         self.plot.full_height_lines = prefs.full_height_lines;
         self.show_profiles = prefs.show_profiles;
         self.show_inspector = prefs.show_inspector;
+        self.ui_scale = prefs.ui_scale.clamp(UI_SCALE_MIN, UI_SCALE_MAX);
         self
     }
 
@@ -189,6 +200,7 @@ impl PressfitApp {
             full_height_lines: self.plot.full_height_lines,
             show_profiles: self.show_profiles,
             show_inspector: self.show_inspector,
+            ui_scale: self.ui_scale,
         }
     }
 
@@ -1155,6 +1167,14 @@ impl PressfitApp {
 
     /// Draws the whole window inside `ui`.
     fn show(&mut self, ui: &mut egui::Ui) {
+        // The saved scale wins over the one egui restores itself; afterwards egui's zoom
+        // (keyboard or View menu) is the reference.
+        if self.ui_scale_applied {
+            self.ui_scale = ui.ctx().zoom_factor();
+        } else {
+            ui.ctx().set_zoom_factor(self.ui_scale);
+            self.ui_scale_applied = true;
+        }
         if ui.input_mut(|i| i.consume_shortcut(&QUIT)) {
             ui.send_viewport_cmd(egui::ViewportCommand::Close);
         }
@@ -1312,6 +1332,29 @@ impl PressfitApp {
                 ui.separator();
                 ui.label("Theme");
                 egui::widgets::global_theme_preference_buttons(ui);
+                ui.separator();
+                ui.horizontal(|ui| {
+                    let label = ui.label("Interface size").id;
+                    let mut percent = (self.ui_scale * 100.0).round();
+                    let response = ui
+                        .add(
+                            egui::DragValue::new(&mut percent)
+                                .range(UI_SCALE_MIN * 100.0..=UI_SCALE_MAX * 100.0)
+                                .speed(1.0)
+                                .suffix(" %"),
+                        )
+                        .labelled_by(label)
+                        .on_hover_text("Also Ctrl+= and Ctrl+-");
+                    // Applied when the value is settled, so the menu does not move while dragging.
+                    if response.drag_stopped() || (response.changed() && !response.dragged()) {
+                        self.ui_scale = percent / 100.0;
+                        ui.ctx().set_zoom_factor(self.ui_scale);
+                    }
+                    if ui.button("Reset").clicked() {
+                        self.ui_scale = Preferences::default().ui_scale;
+                        ui.ctx().set_zoom_factor(self.ui_scale);
+                    }
+                });
             });
             ui.menu_button("Help", |ui| {
                 ui.label(format!("Pressfit {}", env!("CARGO_PKG_VERSION")));
@@ -2682,7 +2725,8 @@ mod tests {
             PathBuf::from,
         );
         std::fs::create_dir_all(&dir).unwrap();
-        // Light theme: default view. Dark theme: d axis, log scale, offset, pointer over a peak.
+        // Light theme: default view. Dark theme: d axis, log scale, offset, full-height lines,
+        // pointer over a peak.
         let bare = bare_files("preview", 2);
         for (theme, name) in [
             (egui::Theme::Light, "light"),
@@ -2761,6 +2805,7 @@ mod tests {
                                 axis: Axis::DSpacing,
                                 log_scale: true,
                                 offset: 0.5,
+                                full_height_lines: true,
                                 ..PlotSettings::default()
                             };
                         }
