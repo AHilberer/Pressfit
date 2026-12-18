@@ -214,6 +214,22 @@ pub fn curves(x: &[f64], y: &[f64], rows: &[FitRow]) -> Vec<FitCurve> {
 }
 
 impl FitSession {
+    /// Ticks or unticks one line, or every line (`row` `None`).
+    pub fn set_checked(&mut self, row: Option<usize>, checked: bool) {
+        match row {
+            Some(index) => {
+                if let Some(row) = self.rows.get_mut(index) {
+                    row.checked = checked;
+                }
+            }
+            None => {
+                for row in &mut self.rows {
+                    row.checked = checked;
+                }
+            }
+        }
+    }
+
     /// Observed d-spacing (Å) and its error of a fitted row.
     pub fn observed_d(&self, row: &FitRow) -> Option<(f64, f64)> {
         let fit = row.fitted()?;
@@ -366,8 +382,11 @@ impl FitJob {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FitAction {
     Fit,
-    /// A line was ticked or unticked.
-    Toggled(usize),
+    /// A line was ticked or unticked (`row` `None`: every line at once).
+    Check {
+        row: Option<usize>,
+        checked: bool,
+    },
     /// The weighting changed: refine again.
     Reweighted,
     ApplyCell,
@@ -400,7 +419,7 @@ pub struct PanelState<'a> {
 pub fn fit_panel(
     ui: &mut egui::Ui,
     settings: &mut FitSettings,
-    session: Option<&mut FitSession>,
+    session: Option<&FitSession>,
     cell: Option<&UnitCell>,
     state: &PanelState,
 ) -> Option<FitAction> {
@@ -511,8 +530,8 @@ pub fn fit_panel(
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
             ui.set_max_width((ui.available_width() - 250.0).max(300.0));
-            if let Some(index) = lines_table(ui, session, &cell) {
-                action = Some(FitAction::Toggled(index));
+            if let Some((row, checked)) = lines_table(ui, session, &cell) {
+                action = Some(FitAction::Check { row, checked });
             }
         });
         ui.separator();
@@ -588,7 +607,12 @@ fn axis_unit(axis: Axis) -> &'static str {
     }
 }
 
-fn lines_table(ui: &mut egui::Ui, session: &mut FitSession, cell: &UnitCell) -> Option<usize> {
+/// The table of lines; returns the box ticked or unticked (`None`: the header box, every line).
+fn lines_table(
+    ui: &mut egui::Ui,
+    session: &FitSession,
+    cell: &UnitCell,
+) -> Option<(Option<usize>, bool)> {
     let mut toggled = None;
     let decimals = match session.axis {
         Axis::TwoTheta => 4,
@@ -619,10 +643,7 @@ fn lines_table(ui: &mut egui::Ui, session: &mut FitSession, cell: &UnitCell) -> 
                         .on_hover_text("Use every line, or none")
                         .clicked()
                     {
-                        for row in &mut session.rows {
-                            row.checked = all;
-                        }
-                        toggled = Some(0);
+                        toggled = Some((None, all));
                     }
                     for header in [
                         "Calc",
@@ -637,13 +658,14 @@ fn lines_table(ui: &mut egui::Ui, session: &mut FitSession, cell: &UnitCell) -> 
                         ui.label(RichText::new(header).strong());
                     }
                     ui.end_row();
-                    for (i, row) in session.rows.iter_mut().enumerate() {
+                    for (i, row) in session.rows.iter().enumerate() {
+                        let mut checked = row.checked;
                         if ui
-                            .checkbox(&mut row.checked, &row.label)
+                            .checkbox(&mut checked, &row.label)
                             .on_hover_text("Use this line (fit and refinement)")
                             .changed()
                         {
-                            toggled = Some(i);
+                            toggled = Some((Some(i), checked));
                         }
                         let value = |v: Option<f64>, digits: usize| {
                             v.map_or_else(|| "–".to_owned(), |v| format!("{v:.digits$}"))

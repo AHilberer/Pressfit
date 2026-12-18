@@ -474,6 +474,11 @@ pub struct StructureEditor {
 }
 
 impl StructureEditor {
+    /// Reads the crystal again at the next frame (after an undo).
+    pub fn refresh(&mut self) {
+        self.editing = None;
+    }
+
     pub fn open_for(&mut self, index: usize, crystal: &Crystal) {
         self.open = true;
         self.editing = Some(index);

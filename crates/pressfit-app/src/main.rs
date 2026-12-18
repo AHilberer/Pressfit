@@ -10,6 +10,7 @@ mod app;
 mod batch;
 mod crystals;
 mod fitting;
+mod history;
 mod loading;
 mod plot;
 mod prefs;

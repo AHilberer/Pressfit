@@ -5,6 +5,7 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use eframe::egui::{self, Align, Key, KeyboardShortcut, Layout, Modifiers, RichText};
 use pressfit_core::axis::convert;
@@ -17,6 +18,7 @@ use crate::crystals::{
     StructureEditor,
 };
 use crate::fitting::{self, FitAction, FitInput, FitJob, FitSession, FitSettings, PanelState};
+use crate::history::{self, CrystalState, History, Shared, Snapshot};
 use crate::loading::WavelengthUnit;
 use crate::loading::{self, DialogAction, FilePicker, FileRequest, MissingInfoDialog, PendingFile};
 use crate::plot::{
@@ -35,6 +37,11 @@ const REMOVE_PROFILE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAN
 const OPEN_PROJECT: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::O);
 const SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
+const UNDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
+const REDO: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z);
+/// Second shortcut for redo, usual on Windows and Linux.
+const REDO_ALT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Y);
 const SAVE_AS: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::S);
 
@@ -65,11 +72,21 @@ struct LoadReport {
     errors: Vec<String>,
 }
 
-/// A profile in the session, with how it is drawn.
-struct LoadedProfile {
-    profile: Profile,
-    color: egui::Color32,
-    visible: bool,
+/// A profile in the session, with how it is drawn. The data are never changed once loaded:
+/// they are shared with the undo history and compared by identity.
+#[derive(Clone)]
+pub(crate) struct LoadedProfile {
+    pub(crate) profile: Arc<Profile>,
+    pub(crate) color: egui::Color32,
+    pub(crate) visible: bool,
+}
+
+impl PartialEq for LoadedProfile {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.profile, &other.profile)
+            && self.color == other.color
+            && self.visible == other.visible
+    }
 }
 
 /// The application and all of its interface state.
@@ -108,11 +125,13 @@ pub struct PressfitApp {
     hovered_line: Option<LineHit>,
     fit_settings: FitSettings,
     /// Last peak fits and refinement.
-    fit_session: Option<FitSession>,
+    /// Shared with the undo history (copied when changed, `Arc::make_mut`).
+    fit_session: Option<Arc<FitSession>>,
     fit_job: FitJob,
     show_fit_panel: bool,
     /// Fits of the active crystal on every profile (sequential analysis).
-    batch: Option<BatchRun>,
+    /// Shared with the undo history (copied when changed, `Arc::make_mut`).
+    batch: Option<Arc<BatchRun>>,
     batch_job: BatchJob,
     series_window: SeriesWindow,
     /// File of the project, once opened or saved: where Save writes.
@@ -122,6 +141,20 @@ pub struct PressfitApp {
     project_to_open: Option<PathBuf>,
     /// File chosen in the save dialog, saved at the next frame.
     project_to_save: Option<PathBuf>,
+    /// History state being written by the running save.
+    saving_id: Option<u64>,
+    /// Undo and redo of the session; also knows whether it is saved.
+    history: History<Snapshot>,
+    /// The session changed this frame only to follow the navigation (not an undo step).
+    navigation_change: bool,
+    /// The window asked to close with unsaved work: the user is asked what to do.
+    confirm_close: bool,
+    /// Close the window once the running save succeeds.
+    close_after_save: bool,
+    /// The user agreed to close without saving.
+    allow_close: bool,
+    /// Window title last sent.
+    title: String,
     /// Project waiting for the user to confirm that it replaces the session.
     confirm_open: Option<PathBuf>,
     /// Scale of the whole interface (egui zoom factor; Ctrl+= and Ctrl+- change it too).
@@ -175,6 +208,20 @@ impl PressfitApp {
             project_job: ProjectJob::default(),
             project_to_open: None,
             project_to_save: None,
+            saving_id: None,
+            history: History::new(Snapshot {
+                profiles: Vec::new(),
+                crystals: Vec::new(),
+                fit_settings: FitSettings::default(),
+                intensity_options: IntensityOptions::default(),
+                fit_session: None,
+                batch: None,
+            }),
+            navigation_change: false,
+            confirm_close: false,
+            close_after_save: false,
+            allow_close: false,
+            title: "Pressfit".to_owned(),
             confirm_open: None,
             ui_scale: Preferences::default().ui_scale,
             ui_scale_applied: false,
@@ -278,7 +325,7 @@ impl PressfitApp {
                 prefs::push_recent(&mut self.recent_files, path);
                 let color = self.next_profile_color();
                 self.profiles.push(LoadedProfile {
-                    profile,
+                    profile: Arc::new(profile),
                     color,
                     visible: true,
                 });
@@ -318,13 +365,13 @@ impl PressfitApp {
         match self.fit_session.as_ref().map(|s| s.profile) {
             Some(p) if p == index => self.fit_session = None,
             Some(p) if p > index => {
-                if let Some(session) = &mut self.fit_session {
+                if let Some(session) = self.fit_session.as_mut().map(Arc::make_mut) {
                     session.profile -= 1;
                 }
             }
             _ => {}
         }
-        if let Some(batch) = &mut self.batch {
+        if let Some(batch) = self.batch.as_mut().map(Arc::make_mut) {
             batch.profile_removed(index);
             if batch.total == 0 {
                 self.batch = None;
@@ -406,7 +453,7 @@ impl PressfitApp {
                 self.batch = None;
             }
             Some(c) if c > index => {
-                if let Some(batch) = &mut self.batch {
+                if let Some(batch) = self.batch.as_mut().map(Arc::make_mut) {
                     batch.crystal_removed();
                 }
             }
@@ -415,7 +462,7 @@ impl PressfitApp {
         match self.fit_session.as_ref().map(|s| s.crystal) {
             Some(c) if c == index => self.fit_session = None,
             Some(c) if c > index => {
-                if let Some(session) = &mut self.fit_session {
+                if let Some(session) = self.fit_session.as_mut().map(Arc::make_mut) {
                     session.crystal -= 1;
                 }
             }
@@ -662,7 +709,7 @@ impl PressfitApp {
             self.status = Some((StatusKind::Warning, reason.to_owned()));
             return;
         }
-        if !confirmed && (!self.profiles.is_empty() || !self.crystals.is_empty()) {
+        if !confirmed && self.unsaved_work() {
             self.confirm_open = Some(path);
             return;
         }
@@ -682,7 +729,7 @@ impl PressfitApp {
                 "Open {} in place of the current session?",
                 file_name(&path)
             ));
-            ui.weak("Profiles, crystals and fits not saved in a project will be lost.");
+            ui.weak("The changes not saved in a project will be lost.");
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 if ui.button("Open").clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
@@ -746,6 +793,7 @@ impl PressfitApp {
             PathBuf::from(name)
         };
         let project = ProjectFile::from_session(&self.session_view());
+        self.saving_id = Some(self.history.current_id());
         self.status = Some((StatusKind::Info, format!("Saving {}…", file_name(&path))));
         self.project_job.save(ctx, path, project);
     }
@@ -756,7 +804,7 @@ impl PressfitApp {
             profiles: self
                 .profiles
                 .iter()
-                .map(|e| (&e.profile, e.color, e.visible))
+                .map(|e| (&*e.profile, e.color, e.visible))
                 .collect(),
             selected: self.selected,
             crystals: &self.crystals,
@@ -767,8 +815,8 @@ impl PressfitApp {
             fit_settings: &self.fit_settings,
             intensity_options: self.intensity_options,
             show_fit_panel: self.show_fit_panel,
-            fit: self.fit_session.as_ref(),
-            series: self.batch.as_ref(),
+            fit: self.fit_session.as_deref(),
+            series: self.batch.as_deref(),
         }
     }
 
@@ -776,7 +824,14 @@ impl PressfitApp {
         match event {
             ProjectEvent::Saved(path, Ok(())) => {
                 self.status = Some((StatusKind::Info, format!("Saved {}", file_name(&path))));
-                self.set_project_path(ctx, path);
+                if let Some(id) = self.saving_id.take() {
+                    self.history.mark_saved(id);
+                }
+                self.set_project_path(path);
+                if std::mem::take(&mut self.close_after_save) {
+                    self.allow_close = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
             }
             ProjectEvent::Opened(path, Ok(file)) => match file.into_session() {
                 Ok(session) => {
@@ -787,28 +842,210 @@ impl PressfitApp {
                         session.crystals.len()
                     );
                     self.apply_session(session);
+                    // A fresh history: the project as opened is the saved state.
+                    self.history = History::new(self.snapshot());
                     self.status = Some((StatusKind::Info, summary));
-                    self.set_project_path(ctx, path);
+                    self.set_project_path(path);
                 }
                 Err(e) => {
                     self.status = Some((StatusKind::Error, format!("{}: {e:#}", file_name(&path))));
                 }
             },
             ProjectEvent::Saved(_, Err(e)) | ProjectEvent::Opened(_, Err(e)) => {
+                self.saving_id = None;
+                self.close_after_save = false;
                 self.status = Some((StatusKind::Error, format!("{e:#}")));
             }
         }
     }
 
-    /// Remembers the project file (Save writes there) and shows it in the window title.
-    fn set_project_path(&mut self, ctx: &egui::Context, path: PathBuf) {
+    /// Remembers the project file: Save writes there, the window title shows it.
+    fn set_project_path(&mut self, path: PathBuf) {
         self.last_dir = path.parent().map(Path::to_path_buf);
         prefs::push_recent(&mut self.recent_files, &path);
-        ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!(
-            "{} — Pressfit",
-            file_name(&path)
-        )));
         self.project_path = Some(path);
+    }
+
+    /// "run.pfit — Pressfit", with a star while there are unsaved changes.
+    fn update_title(&mut self, ctx: &egui::Context) {
+        let title = match &self.project_path {
+            Some(path) => {
+                let star = if self.history.is_modified() { "*" } else { "" };
+                format!("{}{star} — Pressfit", file_name(path))
+            }
+            None => "Pressfit".to_owned(),
+        };
+        if title != self.title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
+    }
+
+    /// Whether closing or opening another project would lose work: unsaved changes to a
+    /// project, or crystals (hand-set cells, fits) never saved. Profiles merely loaded are
+    /// still in their files.
+    fn unsaved_work(&self) -> bool {
+        self.history.is_modified() && (self.project_path.is_some() || !self.crystals.is_empty())
+    }
+
+    fn confirm_close_dialog(&mut self, ctx: &egui::Context) {
+        if !self.confirm_close {
+            return;
+        }
+        enum Answer {
+            Save,
+            Discard,
+            Cancel,
+        }
+        let mut answer = None;
+        let response = egui::Modal::new(egui::Id::unique("confirm_close")).show(ctx, |ui| {
+            ui.set_max_width(380.0);
+            ui.label(RichText::new("Save changes?").strong());
+            ui.label(match &self.project_path {
+                Some(path) => format!("{} has unsaved changes.", file_name(path)),
+                None => "The session has not been saved in a project.".to_owned(),
+            });
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if ui.button("Save").clicked() {
+                    answer = Some(Answer::Save);
+                }
+                if ui.button("Don't Save").clicked() {
+                    answer = Some(Answer::Discard);
+                }
+                if ui.button("Cancel").clicked() {
+                    answer = Some(Answer::Cancel);
+                }
+            });
+        });
+        if response.should_close() && answer.is_none() {
+            answer = Some(Answer::Cancel);
+        }
+        match answer {
+            Some(Answer::Save) => {
+                self.confirm_close = false;
+                self.close_after_save = true;
+                self.save_project(ctx);
+            }
+            Some(Answer::Discard) => {
+                self.confirm_close = false;
+                self.allow_close = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Some(Answer::Cancel) => self.confirm_close = false,
+            None => {}
+        }
+    }
+
+    /// The part of the session undo restores.
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            profiles: self.profiles.clone(),
+            crystals: self.crystals.iter().map(CrystalState::new).collect(),
+            fit_settings: self.fit_settings,
+            intensity_options: self.intensity_options,
+            fit_session: self.fit_session.clone().map(Shared),
+            batch: self.batch.clone().map(Shared),
+        }
+    }
+
+    /// Whether the session is in the state `snapshot`, compared without copying it.
+    fn matches_snapshot(&self, snapshot: &Snapshot) -> bool {
+        self.profiles == snapshot.profiles
+            && self.crystals.len() == snapshot.crystals.len()
+            && snapshot
+                .crystals
+                .iter()
+                .zip(&self.crystals)
+                .all(|(state, session)| state.matches(session))
+            && self.fit_settings == snapshot.fit_settings
+            && self.intensity_options == snapshot.intensity_options
+            && history::same(self.fit_session.as_ref(), snapshot.fit_session.as_ref())
+            && history::same(self.batch.as_ref(), snapshot.batch.as_ref())
+    }
+
+    /// Records the changes of this frame in the history (`now` in seconds).
+    fn track_changes(&mut self, now: f64, continuing: bool) {
+        let navigation = std::mem::take(&mut self.navigation_change);
+        if self.matches_snapshot(self.history.current()) {
+            self.history.idle(continuing);
+            return;
+        }
+        let snapshot = self.snapshot();
+        if navigation {
+            self.history.absorb(snapshot);
+        } else {
+            self.history.record(snapshot, now, continuing);
+        }
+    }
+
+    /// Why undo and redo are unavailable right now, if they are.
+    fn undo_blocker(&self) -> Option<&'static str> {
+        if self.fit_job.is_running() || self.batch_job.is_running() {
+            Some("Wait for the running fit to finish")
+        } else if self.project_job.is_running() {
+            Some("A project is being opened or saved")
+        } else if self.line_drag.is_some() {
+            Some("A line is being dragged")
+        } else {
+            None
+        }
+    }
+
+    fn undo(&mut self) {
+        self.step_history(true);
+    }
+
+    fn redo(&mut self) {
+        self.step_history(false);
+    }
+
+    fn step_history(&mut self, back: bool) {
+        if let Some(reason) = self.undo_blocker() {
+            self.status = Some((StatusKind::Warning, reason.to_owned()));
+            return;
+        }
+        let state = if back {
+            self.history.undo()
+        } else {
+            self.history.redo()
+        };
+        let Some(state) = state.cloned() else {
+            return;
+        };
+        match self.restore(&state) {
+            Ok(()) => {
+                let text = if back { "Undone" } else { "Redone" };
+                self.status = Some((StatusKind::Info, text.to_owned()));
+            }
+            Err(e) => self.status = Some((StatusKind::Error, e.to_string())),
+        }
+    }
+
+    /// Puts the session back in the state `snapshot`; the selection and the view stay.
+    fn restore(&mut self, snapshot: &Snapshot) -> Result<(), pressfit_cryst::CrystError> {
+        let crystals = snapshot
+            .crystals
+            .iter()
+            .map(CrystalState::restore)
+            .collect::<Result<Vec<_>, _>>()?;
+        // Selection kept where it still exists, else on the last item.
+        let keep = |index: Option<usize>, len: usize| {
+            let last = len.checked_sub(1)?;
+            Some(index.map_or(last, |i| i.min(last)))
+        };
+        self.profiles = snapshot.profiles.clone();
+        self.selected = keep(self.selected, self.profiles.len());
+        self.crystals = crystals;
+        self.set_active_crystal(keep(self.active_crystal, self.crystals.len()));
+        self.fit_settings = snapshot.fit_settings;
+        self.intensity_options = snapshot.intensity_options;
+        self.fit_session = snapshot.fit_session.as_ref().map(|s| Arc::clone(&s.0));
+        self.batch = snapshot.batch.as_ref().map(|s| Arc::clone(&s.0));
+        self.hovered_line = None;
+        self.pressed_on_line = false;
+        self.structure_editor.refresh();
+        Ok(())
     }
 
     /// Replaces the session by the one of a project.
@@ -817,7 +1054,7 @@ impl PressfitApp {
             .profiles
             .into_iter()
             .map(|(profile, color, visible)| LoadedProfile {
-                profile,
+                profile: Arc::new(profile),
                 color,
                 visible,
             })
@@ -834,8 +1071,8 @@ impl PressfitApp {
         self.fit_settings = session.fit_settings;
         self.intensity_options = session.intensity_options;
         self.show_fit_panel = session.show_fit_panel;
-        self.fit_session = session.fit;
-        self.batch = session.series;
+        self.fit_session = session.fit.map(Arc::new);
+        self.batch = session.series.map(Arc::new);
         self.hovered_line = None;
         self.pressed_on_line = false;
         self.structure_editor = StructureEditor::default();
@@ -853,11 +1090,11 @@ impl PressfitApp {
                     self.project_to_open = Some(path.clone());
                 }
             }
-            FileRequest::SaveProject { .. } => {
-                if let Some(path) = files.first() {
-                    self.project_to_save = Some(path.clone());
-                }
-            }
+            FileRequest::SaveProject { .. } => match files.first() {
+                Some(path) => self.project_to_save = Some(path.clone()),
+                // Save As cancelled: no longer closing after the save.
+                None => self.close_after_save = false,
+            },
             FileRequest::SaveCif { crystal, .. } => {
                 if let Some(path) = files.first() {
                     self.export_cif(crystal, path);
@@ -987,7 +1224,7 @@ impl PressfitApp {
             None => StatusKind::Warning,
         };
         self.status = Some((kind, text));
-        self.fit_session = Some(session);
+        self.fit_session = Some(Arc::new(session));
         self.store_in_batch();
     }
 
@@ -1034,11 +1271,11 @@ impl PressfitApp {
             })
             .collect();
         let settings = self.fit_settings;
-        self.batch = Some(BatchRun::new(
+        self.batch = Some(Arc::new(BatchRun::new(
             crystal_index,
             settings.chaining,
             (0..profiles.len()).collect(),
-        ));
+        )));
         self.batch_job.start(
             ctx,
             BatchInput {
@@ -1063,14 +1300,17 @@ impl PressfitApp {
     /// Takes the entries finished since the last frame.
     fn poll_series(&mut self) {
         let (entries, finished) = self.batch_job.poll();
-        let Some(batch) = &mut self.batch else {
+        if entries.is_empty() && !finished {
+            return;
+        }
+        let Some(batch) = self.batch.as_mut().map(Arc::make_mut) else {
             return;
         };
         for entry in entries {
             if Some(entry.profile) == self.selected
                 && let Ok(session) = &entry.result
             {
-                self.fit_session = Some(session.clone());
+                self.fit_session = Some(Arc::new(session.clone()));
             }
             batch.insert(entry);
         }
@@ -1114,7 +1354,9 @@ impl PressfitApp {
             return;
         }
         if let Some(session) = batch.entry_for_profile(selected).and_then(|e| e.session()) {
-            self.fit_session = Some(session.clone());
+            self.fit_session = Some(Arc::new(session.clone()));
+            // Navigation, not an edit: not an undo step.
+            self.navigation_change = true;
         }
     }
 
@@ -1127,13 +1369,15 @@ impl PressfitApp {
         if batch.crystal != session.crystal {
             return;
         }
-        if let Some(entry) = batch
+        let Some(position) = batch
             .entries
-            .iter_mut()
-            .flatten()
-            .find(|e| e.profile == session.profile)
-        {
-            entry.result = Ok(session.clone());
+            .iter()
+            .position(|e| e.as_ref().is_some_and(|e| e.profile == session.profile))
+        else {
+            return;
+        };
+        if let Some(entry) = &mut Arc::make_mut(batch).entries[position] {
+            entry.result = Ok(FitSession::clone(session));
         }
     }
 
@@ -1143,12 +1387,12 @@ impl PressfitApp {
             FitAction::FitSeries => self.start_series(ctx),
             FitAction::CancelSeries => self.batch_job.cancel(),
             FitAction::ShowSeries => self.series_window.open = true,
-            FitAction::Toggled(index) => {
-                let Some(session) = &mut self.fit_session else {
+            FitAction::Check { row, checked } => {
+                let Some(session) = self.fit_session.as_mut().map(Arc::make_mut) else {
                     return;
                 };
+                session.set_checked(row, checked);
                 // Every row is synchronised: the header box ticks or unticks them all at once.
-                let _ = index;
                 if let Some(crystal) = self.crystals.get_mut(session.crystal) {
                     for row in &session.rows {
                         if row.checked {
@@ -1162,7 +1406,7 @@ impl PressfitApp {
                 self.store_in_batch();
             }
             FitAction::Reweighted => {
-                if let Some(session) = &mut self.fit_session {
+                if let Some(session) = self.fit_session.as_mut().map(Arc::make_mut) {
                     session.weighting = self.fit_settings.weighting;
                     session.refine();
                 }
@@ -1359,7 +1603,7 @@ impl PressfitApp {
         let action = fitting::fit_panel(
             ui,
             &mut self.fit_settings,
-            self.fit_session.as_mut(),
+            self.fit_session.as_deref(),
             cell.as_ref(),
             &state,
         );
@@ -1404,7 +1648,7 @@ impl PressfitApp {
     fn selected_profile(&self) -> Option<&Profile> {
         self.selected
             .and_then(|i| self.profiles.get(i))
-            .map(|e| &e.profile)
+            .map(|e| &*e.profile)
     }
 
     /// Wavelength used to convert the cursor position: the selected profile's, else the first
@@ -1425,6 +1669,13 @@ impl PressfitApp {
             ui.ctx().set_zoom_factor(self.ui_scale);
             self.ui_scale_applied = true;
         }
+        // Read before the series is polled: its last results still belong to its undo step.
+        let series_running = self.batch_job.is_running();
+        if ui.input(|i| i.viewport().close_requested()) && !self.allow_close && self.unsaved_work()
+        {
+            ui.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.confirm_close = true;
+        }
         if ui.input_mut(|i| i.consume_shortcut(&QUIT)) {
             ui.send_viewport_cmd(egui::ViewportCommand::Close);
         }
@@ -1440,6 +1691,14 @@ impl PressfitApp {
         }
         if ui.input_mut(|i| i.consume_shortcut(&SAVE)) {
             self.save_project(ui.ctx());
+        }
+        // A focused text field keeps Ctrl+Z for its own text.
+        if !ui.ctx().egui_wants_keyboard_input() {
+            if ui.input_mut(|i| i.consume_shortcut(&REDO) || i.consume_shortcut(&REDO_ALT)) {
+                self.redo();
+            } else if ui.input_mut(|i| i.consume_shortcut(&UNDO)) {
+                self.undo();
+            }
         }
         if ui.input_mut(|i| i.consume_shortcut(&IMPORT_CIF)) {
             self.open_cif_dialog(ui.ctx());
@@ -1541,10 +1800,10 @@ impl PressfitApp {
         } else {
             self.structure_editor.open = false;
         }
-        let profiles: Vec<&Profile> = self.profiles.iter().map(|e| &e.profile).collect();
+        let profiles: Vec<&Profile> = self.profiles.iter().map(|e| &*e.profile).collect();
         if let Some(action) = self.series_window.show(
             ui.ctx(),
-            self.batch.as_ref(),
+            self.batch.as_deref(),
             &profiles,
             self.plot.axis,
             self.selected,
@@ -1552,6 +1811,13 @@ impl PressfitApp {
             self.handle_series_action(ui.ctx(), action);
         }
         self.confirm_open_dialog(ui.ctx());
+        self.confirm_close_dialog(ui.ctx());
+        let continuing = ui.input(|i| i.pointer.any_down())
+            || ui.ctx().egui_wants_keyboard_input()
+            || series_running;
+        let now = ui.input(|i| i.time);
+        self.track_changes(now, continuing);
+        self.update_title(ui.ctx());
         drop_overlay(ui.ctx());
     }
 
@@ -1617,6 +1883,27 @@ impl PressfitApp {
                     .clicked()
                 {
                     ui.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+            ui.menu_button("Edit", |ui| {
+                let blocked = self.undo_blocker().is_some();
+                let undo = egui::Button::new("Undo").shortcut_text(ui.ctx().format_shortcut(&UNDO));
+                if ui
+                    .add_enabled(self.history.can_undo() && !blocked, undo)
+                    .on_hover_text(
+                        "Cells, crystals, lines used, fits, series and loaded profiles; \
+                         not the view",
+                    )
+                    .clicked()
+                {
+                    self.undo();
+                }
+                let redo = egui::Button::new("Redo").shortcut_text(ui.ctx().format_shortcut(&REDO));
+                if ui
+                    .add_enabled(self.history.can_redo() && !blocked, redo)
+                    .clicked()
+                {
+                    self.redo();
                 }
             });
             ui.menu_button("Crystals", |ui| self.crystals_menu(ui));
@@ -2367,7 +2654,9 @@ mod tests {
     fn profiles_without_wavelength_are_reported_on_other_axes() {
         let mut app = PressfitApp::new(&egui::Context::default());
         app.load_files(&[corpus("gold_dioptas.xy")]);
-        app.profiles[0].profile.set_wavelength(None).unwrap();
+        Arc::make_mut(&mut app.profiles[0].profile)
+            .set_wavelength(None)
+            .unwrap();
         app.plot.axis = Axis::DSpacing;
         run_frames(&mut app);
         assert_eq!(app.skipped.len(), 1);
@@ -2630,6 +2919,44 @@ mod tests {
         assert!(app.line_drag.is_none());
     }
 
+    /// With every panel and window open (fit panel, series, structure editor, library), idle
+    /// frames record nothing, and the selection following the series is not an undo step.
+    #[test]
+    fn idle_frames_record_nothing() {
+        let ctx = egui::Context::default();
+        let mut app = PressfitApp::new(&ctx);
+        load_compression_series(&mut app, 2, 0.003);
+        add_from_library(&mut app, "Au");
+        app.crystals[0]
+            .set_cell(pressfit_cryst::UnitCell::cubic(3.977).unwrap())
+            .unwrap();
+        app.start_series(&ctx);
+        wait_for_series(&mut app);
+        app.series_window.open = true;
+        app.library_window.show_window();
+        let au = app.crystals[0].crystal.clone();
+        app.structure_editor.open_for(0, &au);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size([1280.0, 800.0])
+            .build_ui_state(
+                |ui, app: &mut PressfitApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
+                    app.show(ui);
+                },
+                app,
+            );
+        harness.run();
+        let steps = harness.state().history.undo_steps();
+        harness.state_mut().selected = Some(0);
+        for _ in 0..5 {
+            harness.step();
+        }
+        let app = harness.state();
+        assert_eq!(app.fit_session.as_ref().unwrap().profile, 0);
+        assert_eq!(app.history.undo_steps(), steps);
+    }
+
     /// The real gesture: hover a line of the active crystal, drag it with the left button. The
     /// cell follows and the view does not zoom.
     #[test]
@@ -2650,6 +2977,12 @@ mod tests {
                 app,
             );
         harness.run();
+        // Idle frames record nothing (no widget rewrites the session on its own).
+        let steps = harness.state().history.undo_steps();
+        for _ in 0..5 {
+            harness.step();
+        }
+        assert_eq!(harness.state().history.undo_steps(), steps);
 
         // Find the 111 bar along the bottom of the plot.
         let mut grip = None;
@@ -2681,6 +3014,15 @@ mod tests {
         assert!(harness.state().line_drag.is_some());
         harness.drop_at(grip + egui::vec2(-20.0, 0.0));
         harness.run();
+        // The whole drag is one undo step.
+        assert_eq!(harness.state().history.undo_steps(), steps + 1);
+        let dragged = harness.state().crystals[0].crystal.cell().a();
+        harness.state_mut().undo();
+        harness.run();
+        approx::assert_relative_eq!(harness.state().crystals[0].crystal.cell().a(), a);
+        harness.state_mut().redo();
+        harness.run();
+        assert_eq!(harness.state().crystals[0].crystal.cell().a(), dragged);
         let app = harness.state();
         assert!(app.line_drag.is_none());
         // Dragged to lower 2θ: larger d, larger cell.
@@ -2752,7 +3094,7 @@ mod tests {
                 let profile = compressed(&gold, scale, &format!("gold_{:02}", i + 1));
                 let color = app.next_profile_color();
                 app.profiles.push(LoadedProfile {
-                    profile,
+                    profile: Arc::new(profile),
                     color,
                     visible: true,
                 });
@@ -2830,19 +3172,118 @@ mod tests {
         }
     }
 
-    /// A project is opened at once in an empty session; over a session, only once confirmed.
+    /// Records the changes made since the last call as one undo step, a second later.
+    fn tick(app: &mut PressfitApp, now: &mut f64) {
+        *now += 1.0;
+        app.track_changes(*now, false);
+    }
+
+    /// T6.3: each edit is an undo step; undo walks back through them, redo forward again, to
+    /// the very same fits.
     #[test]
-    fn opening_a_project_over_a_session_asks_first() {
+    fn undo_and_redo_the_session() {
         let ctx = egui::Context::default();
         let mut app = PressfitApp::new(&ctx);
+        let mut now = 0.0;
+        app.load_files(&[corpus("gold_dioptas.xy")]);
+        tick(&mut app, &mut now);
+        add_from_library(&mut app, "Au");
+        tick(&mut app, &mut now);
+        let library_cell = *app.crystals[0].crystal.cell();
+        app.crystals[0]
+            .set_cell(pressfit_cryst::UnitCell::cubic(3.977).unwrap())
+            .unwrap();
+        tick(&mut app, &mut now);
+        app.start_fit(&ctx);
+        wait_for_fit(&mut app);
+        tick(&mut app, &mut now);
+        app.handle_fit_action(
+            &ctx,
+            FitAction::Check {
+                row: Some(9),
+                checked: false,
+            },
+        );
+        tick(&mut app, &mut now);
+        let fitted = Arc::clone(app.fit_session.as_ref().unwrap());
+        // A frame without change records nothing.
+        tick(&mut app, &mut now);
+
+        app.undo();
+        assert!(app.crystals[0].excluded.is_empty());
+        assert!(app.fit_session.as_ref().unwrap().rows[9].checked);
+        app.undo();
+        assert!(app.fit_session.is_none());
+        app.undo();
+        assert_eq!(*app.crystals[0].crystal.cell(), library_cell);
+        app.undo();
+        assert!(app.crystals.is_empty() && app.active_crystal.is_none());
+        app.undo();
+        assert!(app.profiles.is_empty() && app.selected.is_none());
+        assert!(!app.history.can_undo());
+        // Restoring is not itself a change.
+        tick(&mut app, &mut now);
+        assert!(app.history.can_redo());
+
+        for _ in 0..5 {
+            app.redo();
+            tick(&mut app, &mut now);
+        }
+        assert!(!app.history.can_redo());
+        assert_eq!(app.selected, Some(0));
+        assert_eq!(app.active_crystal, Some(0));
+        assert!(Arc::ptr_eq(app.fit_session.as_ref().unwrap(), &fitted));
+        assert!(app.crystals[0].excluded.contains("511 + 333"));
+        approx::assert_relative_eq!(app.crystals[0].crystal.cell().a(), 3.977);
+    }
+
+    /// Unsaved work: crystals or a project changed since saved; profiles merely loaded are not.
+    #[test]
+    fn unsaved_work_is_tracked() {
+        let ctx = egui::Context::default();
+        let mut app = PressfitApp::new(&ctx);
+        let mut now = 0.0;
+        app.load_files(&[corpus("gold_dioptas.xy")]);
+        tick(&mut app, &mut now);
+        assert!(app.history.is_modified() && !app.unsaved_work());
+        add_from_library(&mut app, "Au");
+        tick(&mut app, &mut now);
+        assert!(app.unsaved_work());
+        // Saved: nothing to lose until the next change.
+        app.history.mark_saved(app.history.current_id());
+        app.project_path = Some(PathBuf::from("/data/run.pfit"));
+        assert!(!app.unsaved_work());
+        app.update_title(&ctx);
+        assert_eq!(app.title, "run.pfit — Pressfit");
+        app.nudge_active(1.0, false);
+        tick(&mut app, &mut now);
+        assert!(app.unsaved_work());
+        app.update_title(&ctx);
+        assert_eq!(app.title, "run.pfit* — Pressfit");
+        app.undo();
+        tick(&mut app, &mut now);
+        assert!(!app.unsaved_work());
+    }
+
+    /// A project is opened at once over a session without unsaved work (here, profiles only);
+    /// over unsaved work, only once confirmed.
+    #[test]
+    fn opening_a_project_over_unsaved_work_asks_first() {
+        let ctx = egui::Context::default();
+        let mut app = PressfitApp::new(&ctx);
+        let mut now = 0.0;
         let path = PathBuf::from("/nowhere/run.pfit");
+        app.load_files(&[corpus("gold_pyFAI.xy"), path.clone()]);
+        tick(&mut app, &mut now);
+        assert_eq!(app.profiles.len(), 1);
+        assert_eq!(app.project_to_open.as_ref(), Some(&path));
         app.open_project(&ctx, path.clone(), false);
         assert!(app.confirm_open.is_none() && app.project_job.is_running());
 
         let mut app = PressfitApp::new(&ctx);
-        app.load_files(&[corpus("gold_pyFAI.xy"), path.clone()]);
-        assert_eq!(app.profiles.len(), 1);
-        assert_eq!(app.project_to_open.as_ref(), Some(&path));
+        app.load_files(&[corpus("gold_pyFAI.xy")]);
+        add_from_library(&mut app, "Au");
+        tick(&mut app, &mut now);
         app.open_project(&ctx, path.clone(), false);
         assert_eq!(app.confirm_open.as_ref(), Some(&path));
         assert!(!app.project_job.is_running());
@@ -2890,10 +3331,14 @@ mod tests {
         app.follow_series_selection();
         assert_eq!(app.fit_session.as_ref().unwrap().profile, 0);
         // Unticking a line in the panel updates the series.
-        let session = app.fit_session.as_mut().unwrap();
-        let last = session.rows.len() - 1;
-        session.rows[last].checked = false;
-        app.handle_fit_action(&ctx, FitAction::Toggled(last));
+        let last = app.fit_session.as_ref().unwrap().rows.len() - 1;
+        app.handle_fit_action(
+            &ctx,
+            FitAction::Check {
+                row: Some(last),
+                checked: false,
+            },
+        );
         let entry = app.batch.as_ref().unwrap().entry_for_profile(0).unwrap();
         assert!(!entry.session().unwrap().rows[last].checked);
 
@@ -2972,16 +3417,22 @@ mod tests {
             .unwrap();
         app.start_fit(&ctx);
         wait_for_fit(&mut app);
-        for row in &mut app.fit_session.as_mut().unwrap().rows {
-            row.checked = false;
-        }
-        app.handle_fit_action(&ctx, FitAction::Toggled(0));
+        app.handle_fit_action(
+            &ctx,
+            FitAction::Check {
+                row: None,
+                checked: false,
+            },
+        );
         assert_eq!(app.crystals[0].excluded.len(), 10);
         assert!(app.fit_session.as_ref().unwrap().refinement.is_none());
-        for row in &mut app.fit_session.as_mut().unwrap().rows {
-            row.checked = true;
-        }
-        app.handle_fit_action(&ctx, FitAction::Toggled(0));
+        app.handle_fit_action(
+            &ctx,
+            FitAction::Check {
+                row: None,
+                checked: true,
+            },
+        );
         assert!(app.crystals[0].excluded.is_empty());
         assert!(app.fit_session.as_ref().unwrap().refined_cell().is_some());
     }
@@ -3011,8 +3462,13 @@ mod tests {
         assert_eq!(session.curves.len(), 10);
 
         // Untick 511 + 333: refinement on the 9 lines of the PDIndexer reference.
-        app.fit_session.as_mut().unwrap().rows[9].checked = false;
-        app.handle_fit_action(&ctx, FitAction::Toggled(9));
+        app.handle_fit_action(
+            &ctx,
+            FitAction::Check {
+                row: Some(9),
+                checked: false,
+            },
+        );
         assert!(app.crystals[0].excluded.contains("511 + 333"));
         let refined = app
             .fit_session
