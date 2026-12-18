@@ -32,7 +32,7 @@ const LIBRARY: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key:
 const IMPORT_CIF: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::I);
 const REMOVE_PROFILE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Backspace);
 
-/// Range of the interface scale offered in the View menu.
+/// Range accepted for the saved interface scale.
 const UI_SCALE_MIN: f32 = 0.7;
 const UI_SCALE_MAX: f32 = 2.0;
 
@@ -1334,27 +1334,19 @@ impl PressfitApp {
                 egui::widgets::global_theme_preference_buttons(ui);
                 ui.separator();
                 ui.horizontal(|ui| {
-                    let label = ui.label("Interface size").id;
-                    let mut percent = (self.ui_scale * 100.0).round();
-                    let response = ui
-                        .add(
-                            egui::DragValue::new(&mut percent)
-                                .range(UI_SCALE_MIN * 100.0..=UI_SCALE_MAX * 100.0)
-                                .speed(1.0)
-                                .suffix(" %"),
-                        )
-                        .labelled_by(label)
-                        .on_hover_text("Also Ctrl+= and Ctrl+-");
-                    // Applied when the value is settled, so the menu does not move while dragging.
-                    if response.drag_stopped() || (response.changed() && !response.dragged()) {
-                        self.ui_scale = percent / 100.0;
-                        ui.ctx().set_zoom_factor(self.ui_scale);
-                    }
+                    ui.label(format!("Interface size {:.0} %", self.ui_scale * 100.0));
                     if ui.button("Reset").clicked() {
                         self.ui_scale = Preferences::default().ui_scale;
                         ui.ctx().set_zoom_factor(self.ui_scale);
                     }
                 });
+                let shortcut = |s: &KeyboardShortcut| ui.ctx().format_shortcut(s);
+                ui.weak(format!(
+                    "{} larger, {} smaller, {} 100 %",
+                    shortcut(&egui::gui_zoom::kb_shortcuts::ZOOM_IN),
+                    shortcut(&egui::gui_zoom::kb_shortcuts::ZOOM_OUT),
+                    shortcut(&egui::gui_zoom::kb_shortcuts::ZOOM_RESET),
+                ));
             });
             ui.menu_button("Help", |ui| {
                 ui.label(format!("Pressfit {}", env!("CARGO_PKG_VERSION")));
