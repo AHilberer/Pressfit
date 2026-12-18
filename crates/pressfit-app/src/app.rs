@@ -167,6 +167,8 @@ impl PressfitApp {
         self.plot.axis = prefs.plot_axis.into();
         self.plot.log_scale = prefs.log_scale;
         self.plot.line_labels = prefs.line_labels;
+        self.plot.line_intensities = prefs.line_intensities;
+        self.plot.full_height_lines = prefs.full_height_lines;
         self.show_profiles = prefs.show_profiles;
         self.show_inspector = prefs.show_inspector;
         self
@@ -183,6 +185,8 @@ impl PressfitApp {
             plot_axis: self.plot.axis.into(),
             log_scale: self.plot.log_scale,
             line_labels: self.plot.line_labels,
+            line_intensities: self.plot.line_intensities,
+            full_height_lines: self.plot.full_height_lines,
             show_profiles: self.show_profiles,
             show_inspector: self.show_inspector,
         }
@@ -1411,6 +1415,13 @@ impl PressfitApp {
             }
             ui.checkbox(&mut self.plot.line_labels, "hkl labels")
                 .on_hover_text("Write the hkl of each crystal line at the foot of its bar");
+            ui.checkbox(&mut self.plot.line_intensities, "Calc. intensities")
+                .on_hover_text(
+                    "Bar heights follow the calculated intensities; otherwise all bars are \
+                     the same height",
+                );
+            ui.checkbox(&mut self.plot.full_height_lines, "Full-height lines")
+                .on_hover_text("Extend each crystal line faintly to the top of the plot");
             ui.separator();
             ui.label("Offset");
             let slider = if self.plot.log_scale {

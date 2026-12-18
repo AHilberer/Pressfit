@@ -412,10 +412,6 @@ pub fn fit_panel(
     } = *state;
     let mut action = None;
     ui.horizontal_wrapped(|ui| {
-        if let Some(a) = series_controls(ui, settings, state) {
-            action = Some(a);
-        }
-        ui.separator();
         let fit = ui
             .add_enabled(
                 can_fit.is_none() && !running,
@@ -501,6 +497,11 @@ pub fn fit_panel(
             action = Some(FitAction::Reweighted);
         }
     });
+    ui.horizontal_wrapped(|ui| {
+        if let Some(a) = series_controls(ui, settings, state) {
+            action = Some(a);
+        }
+    });
     ui.separator();
     let Some(session) = session else {
         ui.weak("Select a profile and an active crystal, then Fit peaks.");
@@ -524,7 +525,7 @@ pub fn fit_panel(
     action
 }
 
-/// Series button, chaining and progress (first group of the settings row, on its own line).
+/// Series button, chaining and progress (second row of the settings, below the fit controls).
 fn series_controls(
     ui: &mut egui::Ui,
     settings: &mut FitSettings,

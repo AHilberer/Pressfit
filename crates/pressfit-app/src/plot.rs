@@ -20,8 +20,11 @@ const RESIDUAL_OFFSET: f64 = 0.08;
 const BAR_HEIGHT: f32 = 0.22;
 /// Smallest bar height relative to a 100 % bar, so that weak lines stay visible.
 const BAR_MIN: f32 = 0.06;
-/// Bar height for crystals without atoms (no intensities), relative to a 100 % bar.
+/// Bar height for crystals without atoms (no intensities), or when the calculated intensities
+/// are not used, relative to a 100 % bar.
 const BAR_UNKNOWN: f32 = 0.5;
+/// Opacity of the part of a full-height line above its bar.
+const FULL_HEIGHT_ALPHA: f32 = 0.35;
 /// How close (screen points) the pointer must be to a bar to hover or grab it.
 const GRAB_DISTANCE: f32 = 5.0;
 
@@ -66,6 +69,10 @@ pub struct PlotSettings {
     pub offset: f64,
     /// Write the hkl of each crystal line at the foot of its bar.
     pub line_labels: bool,
+    /// Bar heights follow the calculated intensities; otherwise all bars have the same height.
+    pub line_intensities: bool,
+    /// Extend each line, faintly, from its bar to the top of the plot.
+    pub full_height_lines: bool,
 }
 
 impl Default for PlotSettings {
@@ -75,6 +82,8 @@ impl Default for PlotSettings {
             log_scale: false,
             offset: 0.0,
             line_labels: true,
+            line_intensities: true,
+            full_height_lines: false,
         }
     }
 }
@@ -475,7 +484,7 @@ pub fn show_plot(
     let (pointer, reset_requested) = response.inner;
     outcome.reset_requested = reset_requested;
     let bars = crystal_bars(context, &response.transform, &mut outcome.skipped);
-    draw_bars(ui, &response.transform, &bars, settings.line_labels);
+    draw_bars(ui, &response.transform, &bars, settings);
     line_interaction(ui, &response, context, &bars, &mut outcome);
     if response.response.hovered()
         && let Some(point) = pointer
@@ -508,11 +517,14 @@ struct Bar {
     hkl: String,
 }
 
-/// Bar height (fraction of a 100 % bar) for a relative intensity.
-fn bar_fraction(intensity: Option<f64>) -> f32 {
+/// Bar height (fraction of a 100 % bar) for a relative intensity; the same for every line when
+/// the calculated intensities are not used.
+fn bar_fraction(intensity: Option<f64>, use_intensities: bool) -> f32 {
     match intensity {
-        Some(value) => BAR_MIN + (1.0 - BAR_MIN) * (value / 100.0).clamp(0.0, 1.0) as f32,
-        None => BAR_UNKNOWN,
+        Some(value) if use_intensities => {
+            BAR_MIN + (1.0 - BAR_MIN) * (value / 100.0).clamp(0.0, 1.0) as f32
+        }
+        _ => BAR_UNKNOWN,
     }
 }
 
@@ -545,7 +557,9 @@ fn crystal_bars(
             if x < frame.left() || x > frame.right() {
                 continue;
             }
-            let height = frame.height() * BAR_HEIGHT * bar_fraction(line.intensity);
+            let height = frame.height()
+                * BAR_HEIGHT
+                * bar_fraction(line.intensity, context.settings.line_intensities);
             let intensity = line
                 .intensity
                 .map_or_else(String::new, |value| format!("  I {value:.0}"));
@@ -577,10 +591,17 @@ fn crystal_bars(
 /// Size of the hkl labels at the foot of the bars.
 const LABEL_SIZE: f32 = 10.0;
 
-fn draw_bars(ui: &egui::Ui, transform: &PlotTransform, bars: &[Bar], labels: bool) {
+fn draw_bars(ui: &egui::Ui, transform: &PlotTransform, bars: &[Bar], settings: &PlotSettings) {
     let frame = *transform.frame();
     let painter = ui.painter_at(frame);
     for bar in bars {
+        if settings.full_height_lines {
+            // Only the bar itself can be grabbed: the extension is a guide for the eye.
+            painter.line_segment(
+                [egui::pos2(bar.x, bar.top), egui::pos2(bar.x, frame.top())],
+                egui::Stroke::new(1.0, bar.color.gamma_multiply(FULL_HEIGHT_ALPHA)),
+            );
+        }
         painter.line_segment(
             [
                 egui::pos2(bar.x, frame.bottom()),
@@ -589,7 +610,7 @@ fn draw_bars(ui: &egui::Ui, transform: &PlotTransform, bars: &[Bar], labels: boo
             egui::Stroke::new(bar.width, bar.color),
         );
     }
-    if labels {
+    if settings.line_labels {
         for (bar, galley) in label_layout(ui, bars) {
             // Turned a quarter left: the text reads upward from the foot of the bar, on its
             // right side.
@@ -750,6 +771,16 @@ mod tests {
         .unwrap()
         .with_wavelength(0.3738)
         .unwrap()
+    }
+
+    #[test]
+    fn bar_heights_follow_intensities_only_when_asked() {
+        assert_eq!(bar_fraction(Some(100.0), true), 1.0);
+        assert_eq!(bar_fraction(Some(0.0), true), BAR_MIN);
+        assert_eq!(bar_fraction(None, true), BAR_UNKNOWN);
+        for intensity in [Some(100.0), Some(3.0), None] {
+            assert_eq!(bar_fraction(intensity, false), BAR_UNKNOWN);
+        }
     }
 
     #[test]

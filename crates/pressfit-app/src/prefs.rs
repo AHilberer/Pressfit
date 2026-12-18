@@ -58,6 +58,8 @@ pub struct Preferences {
     pub plot_axis: SavedAxis,
     pub log_scale: bool,
     pub line_labels: bool,
+    pub line_intensities: bool,
+    pub full_height_lines: bool,
     pub show_profiles: bool,
     pub show_inspector: bool,
 }
@@ -73,6 +75,8 @@ impl Default for Preferences {
             plot_axis: SavedAxis::TwoTheta,
             log_scale: false,
             line_labels: true,
+            line_intensities: true,
+            full_height_lines: false,
             show_profiles: true,
             show_inspector: true,
         }
