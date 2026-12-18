@@ -25,11 +25,10 @@ pub enum Topic {
     Series,
     Projects,
     Shortcuts,
-    FromPdIndexer,
 }
 
 impl Topic {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 7] = [
         Self::GettingStarted,
         Self::Plot,
         Self::Cell,
@@ -37,7 +36,6 @@ impl Topic {
         Self::Series,
         Self::Projects,
         Self::Shortcuts,
-        Self::FromPdIndexer,
     ];
 
     pub fn title(self) -> &'static str {
@@ -49,7 +47,6 @@ impl Topic {
             Self::Series => "Series",
             Self::Projects => "Projects and undo",
             Self::Shortcuts => "Keyboard shortcuts",
-            Self::FromPdIndexer => "Coming from PDIndexer",
         }
     }
 }
@@ -402,27 +399,6 @@ fn page(ui: &mut egui::Ui, topic: Topic) {
             let rows: Vec<(&str, &str)> = rows.iter().map(|(k, v)| (k.as_str(), *v)).collect();
             table(ui, "shortcuts", &rows);
         }
-        Topic::FromPdIndexer => {
-            text(
-                ui,
-                "Pressfit follows PDIndexer where its behaviour is known, so that results can \
-                 be compared. What differs:",
-            );
-            bullets(
-                ui,
-                &[
-                    "No 2θ zero offset, neither refined nor as an option.",
-                    "No processing of the profiles (background subtraction, smoothing, Kα2 \
-                     removal): the background exists only inside each peak model.",
-                    "The cell refinement is the same by default (1/d², weights 1/sin²2θ); \
-                     weights from the fitted position errors are an option.",
-                    "Overlapping lines can be fitted together (Decomposition).",
-                    "A whole series is fitted in one go, and its results stay in the project.",
-                    "Projects keep the profile data, so they can be moved to another computer.",
-                    "Equations of state and pressure are not there yet.",
-                ],
-            );
-        }
     }
 }
 
@@ -436,16 +412,6 @@ fn steps(ui: &mut egui::Ui, steps: &[&str]) {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(format!("{}.", i + 1)).strong());
             ui.label(*step);
-        });
-    }
-    ui.add_space(6.0);
-}
-
-fn bullets(ui: &mut egui::Ui, items: &[&str]) {
-    for item in items {
-        ui.horizontal_wrapped(|ui| {
-            ui.label("•");
-            ui.label(*item);
         });
     }
     ui.add_space(6.0);

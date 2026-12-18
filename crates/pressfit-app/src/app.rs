@@ -1948,9 +1948,6 @@ impl PressfitApp {
                 if ui.button("Keyboard Shortcuts").clicked() {
                     self.help_window.open_at(Topic::Shortcuts);
                 }
-                if ui.button("Coming from PDIndexer").clicked() {
-                    self.help_window.open_at(Topic::FromPdIndexer);
-                }
                 ui.separator();
                 ui.label(format!("Pressfit {}", env!("CARGO_PKG_VERSION")));
                 ui.weak("Peak fitting and cell refinement for synchrotron X-ray diffraction.");
