@@ -8,7 +8,7 @@ use moyo::data::{
 };
 
 use crate::error::CrystError;
-use crate::space_group::{CrystalSystem, SpaceGroup, TABLE_SIZE};
+use crate::space_group::{CrystalSystem, SpaceGroup, TABLE_SIZE, setting_name};
 
 /// One setting of one space group, as listed in the tables.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,11 +143,7 @@ fn build_catalog() -> Vec<SystemEntry> {
         let standard = Setting::Standard.hall_number(entry.number) == Some(entry.hall_number);
         let hm_short = entry.hm_short.replace(['_', ' '], "");
         let full_symbol = entry.hm_full.replace('_', "");
-        let name = match entry.setting {
-            "1" | "2" | "R" => format!("{hm_short}:{}", entry.setting),
-            _ if !standard && system == CrystalSystem::Monoclinic => full_symbol.clone(),
-            _ => hm_short,
-        };
+        let name = setting_name(&hm_short, &full_symbol, entry.setting, standard, system);
         let setting = SpaceGroupSetting {
             number: entry.number,
             name,

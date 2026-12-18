@@ -70,6 +70,8 @@ enum StatusKind {
 #[derive(Default)]
 struct LoadReport {
     loaded: usize,
+    /// Crystals imported from CIF files.
+    imported: usize,
     warnings: Vec<String>,
     errors: Vec<String>,
 }
@@ -115,7 +117,7 @@ pub struct PressfitApp {
     recent_files: Vec<PathBuf>,
     /// Crystals of the session (the working list, distinct from the library).
     crystals: Vec<SessionCrystal>,
-    /// The crystal that is adjusted (and, later, fitted).
+    /// The crystal that is adjusted and fitted.
     active_crystal: Option<usize>,
     /// Built-in crystals.
     library: Vec<Crystal>,
@@ -275,6 +277,15 @@ impl PressfitApp {
         }
     }
 
+    /// Opens files of any kind Pressfit reads: CIF files become crystals, a project replaces
+    /// the session, the others are read as profiles.
+    pub fn open_files(&mut self, paths: &[PathBuf]) {
+        let (cifs, others): (Vec<PathBuf>, Vec<PathBuf>) =
+            paths.iter().cloned().partition(|path| is_cif(path));
+        self.load_files(&others);
+        self.import_cifs(&cifs);
+    }
+
     /// Reads `.xy` files. Complete files are added at once; files lacking their axis or
     /// wavelength wait for the "missing information" dialog. Results go to the status bar.
     /// A project (`.pfit`) among them is opened instead, at the next frame.
@@ -350,8 +361,9 @@ impl PressfitApp {
             .unwrap_or(PALETTE[self.profiles.len() % PALETTE.len()])
     }
 
-    /// Why profiles cannot be removed right now, if they cannot.
-    fn profile_removal_blocker(&self) -> Option<&'static str> {
+    /// Why profiles and crystals cannot be removed right now, if they cannot: a running fit or
+    /// series refers to them by their place in the lists.
+    fn removal_blocker(&self) -> Option<&'static str> {
         (self.fit_job.is_running() || self.batch_job.is_running())
             .then_some("Wait for the running fit to finish")
     }
@@ -361,7 +373,7 @@ impl PressfitApp {
         if index >= self.profiles.len() {
             return;
         }
-        if let Some(reason) = self.profile_removal_blocker() {
+        if let Some(reason) = self.removal_blocker() {
             self.status = Some((StatusKind::Warning, reason.to_owned()));
             return;
         }
@@ -393,7 +405,7 @@ impl PressfitApp {
 
     /// Removes every profile from the session.
     fn remove_all_profiles(&mut self) {
-        if let Some(reason) = self.profile_removal_blocker() {
+        if let Some(reason) = self.removal_blocker() {
             self.status = Some((StatusKind::Warning, reason.to_owned()));
             return;
         }
@@ -410,6 +422,9 @@ impl PressfitApp {
         let mut parts = Vec::new();
         if report.loaded > 0 {
             parts.push(format!("Loaded {} profile(s)", report.loaded));
+        }
+        if report.imported > 0 {
+            parts.push(format!("Imported {} crystal(s)", report.imported));
         }
         if !self.pending.is_empty() {
             parts.push(format!("{} file(s) need information", self.pending.len()));
@@ -448,6 +463,10 @@ impl PressfitApp {
 
     fn remove_crystal(&mut self, index: usize) {
         if index >= self.crystals.len() {
+            return;
+        }
+        if let Some(reason) = self.removal_blocker() {
+            self.status = Some((StatusKind::Warning, reason.to_owned()));
             return;
         }
         self.crystals.remove(index);
@@ -489,7 +508,6 @@ impl PressfitApp {
             return;
         }
         let mut report = LoadReport::default();
-        let mut added = 0;
         for path in paths {
             let result = pressfit_cryst::read_cif(path, None).and_then(|import| {
                 report.warnings.extend(
@@ -510,26 +528,13 @@ impl PressfitApp {
             });
             match result {
                 Ok(()) => {
-                    added += 1;
+                    report.imported += 1;
                     self.last_dir = path.parent().map(Path::to_path_buf);
                 }
                 Err(e) => report.errors.push(format!("{}: {e}", file_name(path))),
             }
         }
-        let mut parts = Vec::new();
-        if added > 0 {
-            parts.push(format!("Imported {added} crystal(s)"));
-        }
-        parts.extend(report.errors.iter().cloned());
-        parts.extend(report.warnings.iter().cloned());
-        let kind = if !report.errors.is_empty() {
-            StatusKind::Error
-        } else if !report.warnings.is_empty() {
-            StatusKind::Warning
-        } else {
-            StatusKind::Info
-        };
-        self.status = Some((kind, parts.join("  ·  ")));
+        self.report(report);
     }
 
     fn export_cif(&mut self, index: usize, path: &Path) {
@@ -1501,13 +1506,17 @@ impl PressfitApp {
             return;
         };
         let table = crate::series::series_table(batch, &self.series_names());
-        let header: Vec<&str> = table[0].iter().map(String::as_str).collect();
+        self.write_table(path, &table);
+    }
+
+    /// Writes a table (header row first) as CSV; the outcome goes to the status bar.
+    fn write_table(&mut self, path: &Path, table: &[Vec<String>]) {
+        let Some((header, rows)) = table.split_first() else {
+            return;
+        };
+        let header: Vec<&str> = header.iter().map(String::as_str).collect();
         let result = std::fs::File::create(path).and_then(|file| {
-            pressfit_io::write_csv(
-                std::io::BufWriter::new(file),
-                &header,
-                table[1..].iter().cloned(),
-            )
+            pressfit_io::write_csv(std::io::BufWriter::new(file), &header, rows.iter().cloned())
         });
         self.status = Some(match result {
             Ok(()) => (StatusKind::Info, format!("Saved {}", path.display())),
@@ -1545,18 +1554,7 @@ impl PressfitApp {
         };
         let cell = self.fit_cell().unwrap_or(session.start_cell);
         let table = session.table(&cell, ',');
-        let header: Vec<&str> = table[0].iter().map(String::as_str).collect();
-        let result = std::fs::File::create(path).and_then(|file| {
-            pressfit_io::write_csv(
-                std::io::BufWriter::new(file),
-                &header,
-                table[1..].iter().cloned(),
-            )
-        });
-        self.status = Some(match result {
-            Ok(()) => (StatusKind::Info, format!("Saved {}", path.display())),
-            Err(e) => (StatusKind::Error, format!("{}: {e}", path.display())),
-        });
+        self.write_table(path, &table);
     }
 
     fn fit_area(&mut self, ui: &mut egui::Ui) {
@@ -1747,10 +1745,7 @@ impl PressfitApp {
                 .map(|f| f.path().to_path_buf())
                 .collect()
         });
-        let (cifs, profiles): (Vec<PathBuf>, Vec<PathBuf>) =
-            dropped.into_iter().partition(|path| is_cif(path));
-        self.load_files(&profiles);
-        self.import_cifs(&cifs);
+        self.open_files(&dropped);
         self.crystal_keys(ui);
 
         egui::Panel::top("menu_bar").show(ui, |ui| self.menu_bar(ui));
@@ -1865,7 +1860,7 @@ impl PressfitApp {
                     self.save_project_as(ui.ctx());
                 }
                 ui.separator();
-                let can_remove = self.profile_removal_blocker().is_none();
+                let can_remove = self.removal_blocker().is_none();
                 let remove = egui::Button::new("Remove Profile")
                     .shortcut_text(ui.ctx().format_shortcut(&REMOVE_PROFILE));
                 if ui
@@ -1993,7 +1988,10 @@ impl PressfitApp {
             {
                 self.request_export(ui.ctx(), index);
             }
-            if ui.button("Remove").clicked()
+            let can_remove = self.removal_blocker().is_none();
+            if ui
+                .add_enabled(can_remove, egui::Button::new("Remove"))
+                .clicked()
                 && let Some(index) = active
             {
                 self.remove_crystal(index);
@@ -2101,7 +2099,7 @@ impl PressfitApp {
             ui.weak("No profile loaded.");
             ui.weak("File ▸ Open… or drop .xy files on the window.");
         }
-        let can_remove = self.profile_removal_blocker().is_none();
+        let can_remove = self.removal_blocker().is_none();
         let mut remove = None;
         let mut remove_all = false;
         egui::ScrollArea::vertical()
@@ -2175,6 +2173,7 @@ impl PressfitApp {
         let mut edit = None;
         let mut export = None;
         let mut remove = None;
+        let can_remove = self.removal_blocker().is_none();
         egui::ScrollArea::vertical()
             .id_salt("crystal_list")
             .show(ui, |ui| {
@@ -2208,7 +2207,10 @@ impl PressfitApp {
                             if ui.button("Export CIF…").clicked() {
                                 export = Some(i);
                             }
-                            if ui.button("Remove").clicked() {
+                            if ui
+                                .add_enabled(can_remove, egui::Button::new("Remove"))
+                                .clicked()
+                            {
                                 remove = Some(i);
                             }
                         });
@@ -2778,7 +2780,7 @@ mod tests {
         assert_eq!(restored.missing_info.wavelength_text, "33.1686");
         assert_eq!(restored.plot.axis, Axis::Q);
         assert!(restored.plot.log_scale && !restored.show_inspector);
-        // Profiles themselves are not restored: that is the job of project files (phase 6).
+        // Profiles themselves are not restored: that is the job of project files.
         assert!(restored.profiles.is_empty());
     }
 
@@ -3082,6 +3084,28 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         panic!("the fit did not finish");
+    }
+
+    /// A running fit refers to its crystal by its place in the list: no crystal may be removed
+    /// until it is over, or the result would land on another crystal.
+    #[test]
+    fn crystals_stay_while_a_fit_runs() {
+        let ctx = egui::Context::default();
+        let mut app = PressfitApp::new(&ctx);
+        app.load_files(&[corpus("gold_dioptas.xy")]);
+        add_from_library(&mut app, "NaCl (B1)");
+        add_from_library(&mut app, "Au");
+        app.selected = Some(0);
+        app.start_fit(&ctx);
+        app.remove_crystal(0);
+        assert_eq!(app.crystals.len(), 2);
+        assert!(matches!(app.status, Some((StatusKind::Warning, _))));
+        wait_for_fit(&mut app);
+        let session = app.fit_session.as_ref().unwrap();
+        assert_eq!(app.crystals[session.crystal].crystal.name, "Au");
+        app.remove_crystal(0);
+        assert_eq!(app.crystals.len(), 1);
+        assert_eq!(app.fit_session.as_ref().unwrap().crystal, 0);
     }
 
     /// `profile` (2θ) with every d-spacing multiplied by `scale`: the pattern of a cell

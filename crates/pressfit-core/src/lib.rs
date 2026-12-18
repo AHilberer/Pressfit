@@ -1,8 +1,9 @@
 //! Pressfit scientific core.
 //!
-//! Holds everything that does not depend on the user interface: diffraction profiles,
-//! axis conversions (2θ, d, q), peak profile functions and fitting, cell refinement and
-//! isothermal equations of state. Must stay free of any GUI dependency.
+//! Holds the numerical core that does not depend on the user interface: diffraction profiles,
+//! axis conversions (2θ, d, q), peak profile functions, peak fitting and the least-squares
+//! solver (also used by the cell refinement of `pressfit-cryst`). Must stay free of any GUI
+//! dependency.
 
 pub mod axis;
 pub mod dual;

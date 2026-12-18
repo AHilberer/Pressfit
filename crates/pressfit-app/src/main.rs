@@ -1,6 +1,7 @@
 //! Pressfit desktop application entry point.
 //!
-//! Usage: `pressfit [FILE.xy ...]`. Files given on the command line are loaded at start-up.
+//! Usage: `pressfit [FILE ...]`. Files given on the command line are opened at start-up:
+//! profiles (`.xy`), crystal structures (`.cif`) or a project (`.pfit`).
 //!
 //! On Linux the window goes through X11 (XWayland on Wayland desktops) because winit 0.30 does
 //! not support dropping files on native Wayland windows. Set `PRESSFIT_WAYLAND=1` to use native
@@ -49,7 +50,7 @@ fn main() -> anyhow::Result<()> {
                 .and_then(|s| eframe::get_value(s, eframe::APP_KEY))
                 .unwrap_or_default();
             let mut app = PressfitApp::new(&cc.egui_ctx).with_preferences(preferences);
-            app.load_files(&files);
+            app.open_files(&files);
             Ok(Box::new(app))
         }),
     )

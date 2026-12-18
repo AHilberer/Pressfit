@@ -59,7 +59,7 @@ pub struct SessionCrystal {
     pub crystal: Crystal,
     /// Cell of the CIF or of the database, to come back to.
     pub reference: UnitCell,
-    /// Last cell obtained by a refinement (phase 4).
+    /// Last refined cell applied to the crystal.
     pub last_refined: Option<UnitCell>,
     pub color: Color32,
     pub visible: bool,

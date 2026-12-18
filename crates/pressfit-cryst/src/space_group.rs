@@ -229,13 +229,13 @@ impl SpaceGroup {
     /// the full symbol for a non-standard monoclinic setting ("P 1 1 21/b").
     #[must_use]
     pub fn name(&self) -> String {
-        match self.setting.as_str() {
-            "1" | "2" | "R" => format!("{}:{}", self.hm_symbol, self.setting),
-            _ if !self.standard && self.crystal_system == CrystalSystem::Monoclinic => {
-                self.full_symbol.clone()
-            }
-            _ => self.hm_symbol.clone(),
-        }
+        setting_name(
+            &self.hm_symbol,
+            &self.full_symbol,
+            &self.setting,
+            self.standard,
+            self.crystal_system,
+        )
     }
 
     /// Crystal system.
@@ -275,6 +275,23 @@ impl SpaceGroup {
 
 /// Number of entries of the space-group table (settings of the 230 groups).
 pub(crate) const TABLE_SIZE: i32 = 530;
+
+/// Short name of a setting: the short symbol, with ":1", ":2" or ":R" for an origin choice or
+/// rhombohedral axes, and the full symbol for a monoclinic group outside its standard setting
+/// (where the short symbol does not tell the unique axis).
+pub(crate) fn setting_name(
+    hm_short: &str,
+    full_symbol: &str,
+    setting: &str,
+    standard: bool,
+    system: CrystalSystem,
+) -> String {
+    match setting {
+        "1" | "2" | "R" => format!("{hm_short}:{setting}"),
+        _ if !standard && system == CrystalSystem::Monoclinic => full_symbol.to_owned(),
+        _ => hm_short.to_owned(),
+    }
+}
 
 /// Table entry of a Hall symbol as PhaseSmith spells it (`"` where the table has `=`).
 fn table_entry(hall_symbol: &str) -> Option<HallSymbolEntry> {

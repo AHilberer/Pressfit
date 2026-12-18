@@ -26,7 +26,7 @@ pub enum Quantity {
 impl Quantity {
     pub fn label(self) -> String {
         match self {
-            Self::Cell(parameter) => format!("{} ({})", parameter.label(), unit(parameter)),
+            Self::Cell(parameter) => format!("{} ({})", parameter.label(), parameter.unit()),
             Self::Volume => "V (Å³)".to_owned(),
             Self::Position => "Line position".to_owned(),
             Self::Fwhm => "Line FWHM".to_owned(),
@@ -36,10 +36,6 @@ impl Quantity {
     fn needs_line(self) -> bool {
         matches!(self, Self::Position | Self::Fwhm)
     }
-}
-
-fn unit(parameter: CellParameter) -> &'static str {
-    if parameter.is_length() { "Å" } else { "°" }
 }
 
 /// Value and one-σ error of `quantity` for one fit (None if it was not obtained).
@@ -126,7 +122,7 @@ pub fn series_table(batch: &BatchRun, names: &[String]) -> Vec<Vec<String>> {
         .map(str::to_owned)
         .to_vec();
     for parameter in &parameters {
-        header.push(format!("{} ({})", parameter.label(), unit(*parameter)));
+        header.push(format!("{} ({})", parameter.label(), parameter.unit()));
         header.push(format!("σ {}", parameter.label()));
     }
     header.extend(
@@ -686,7 +682,7 @@ fn series_grid(
                     ui.label(RichText::new("Profile").strong());
                     for parameter in free {
                         ui.label(
-                            RichText::new(format!("{} ({})", parameter.label(), unit(*parameter)))
+                            RichText::new(format!("{} ({})", parameter.label(), parameter.unit()))
                                 .strong(),
                         );
                     }

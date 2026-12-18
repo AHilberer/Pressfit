@@ -1,6 +1,6 @@
 [package]
 name = "pressfit-core"
-description = "Pressfit scientific core: profiles, axis conversions, peak fitting, equations of state"
+description = "Pressfit scientific core: profiles, axis conversions, peak fitting"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
