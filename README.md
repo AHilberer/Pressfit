@@ -1,31 +1,49 @@
 # Pressfit
 
-Desktop application for fitting synchrotron X-ray powder diffraction peaks, refining unit
-cells and determining pressure from isothermal equations of state. A modern, cross-platform
-replacement for [PDIndexer](https://github.com/seto77/PDIndexer), written in Rust with egui.
+Desktop application for synchrotron X-ray powder diffraction: fits the peaks of integrated
+profiles line by line and refines the unit cell of the phases, with errors. Written in Rust
+with egui; tested on Linux and Windows.
 
-The roadmap, scope decisions and session log are in [PLAN.md](PLAN.md) (in French).
+- Reads `.xy` profiles from pyFAI and Dioptas (2θ, d or q, wavelength from the header).
+- Crystals from a built-in library or CIF files, with calculated line intensities; cell set by
+  hand by dragging lines on the plot.
+- Peak fits (pseudo-Voigt, Pearson VII, symmetric or split) with a local background and
+  optional decomposition of overlapping lines; cell refinement on the fitted positions.
+- Series of profiles fitted in one go, with maps and plots of the results.
+- Projects that keep the whole session, undo and redo, CSV and CIF export.
 
-## Layout
+**Documentation:** [user guide](docs/user-guide.md); in the application, Help ▸ Pressfit Help
+(F1).
+
+## Build and run
+
+Requires a Rust toolchain from [rustup](https://rustup.rs); `rust-toolchain.toml` selects
+stable with `rustfmt` and `clippy`.
+
+```sh
+cargo run --release -p pressfit-app              # build and start the application
+cargo build --release -p pressfit-app            # binary in target/release/pressfit
+target/release/pressfit run.pfit                 # files given on the command line are opened
+```
+
+## Development
+
+```sh
+cargo fmt --all
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
 
 | Crate | Role |
 |---|---|
-| `crates/pressfit-core` | Profiles, axis conversions, peak fitting, equations of state (no GUI) |
-| `crates/pressfit-cryst` | Unit cells, space groups, reflections, CIF |
-| `crates/pressfit-io` | `.xy` reader, result export |
+| `crates/pressfit-core` | Profiles, axis conversions, peak shapes, peak fitting, least squares |
+| `crates/pressfit-cryst` | Unit cells, space groups, reflections, intensities, cell refinement, CIF |
+| `crates/pressfit-io` | `.xy` reader, CSV export |
 | `crates/pressfit-app` | Desktop application (binary `pressfit`) |
 
-## Build
-
-Requires a Rust toolchain from [rustup](https://rustup.rs); `rust-toolchain.toml` selects stable
-with `rustfmt` and `clippy`.
-
-```sh
-cargo run -p pressfit-app        # run the application
-cargo test --workspace           # run all tests
-cargo clippy --workspace --all-targets -- -D warnings
-cargo fmt --all
-```
+Only `pressfit-app` depends on the user interface. Reference values used by the tests are in
+`tests/data/`. The roadmap, design decisions and work log are in [PLAN.md](PLAN.md) (in
+French).
 
 ## Licence
 
