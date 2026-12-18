@@ -21,8 +21,9 @@ diagrammes de diffraction X synchrotron déjà intégrés, affiner la maille et 
   base intégrée centrée sur les étalons de pression et les milieux transmetteurs.
 - **Ajustement** : pics pseudo-Voigt et Pearson VII (symétriques et asymétriques), décomposition de
   pics superposés, affinement de maille avec erreurs.
-- **Pression** (priorité basse) : équations d'état **isothermes** (BM3, BM4, Vinet, AP2, Keane) et étalons
-  (Au, Pt, NaCl B1/B2, MgO, Ar, Re, Mo…) avec plusieurs références par étalon.
+- **Pression** : **reportée à une version ultérieure** (décision 11). Prévu alors : équations d'état
+  **isothermes** (BM3, BM4, Vinet, AP2, Keane) et étalons (Au, Pt, NaCl B1/B2, MgO, Ar, Re, Mo…)
+  avec plusieurs références par étalon.
 - **Séries** : analyse séquentielle d'une série de profils.
 - **Interface** : egui/eframe, en anglais.
 
@@ -226,16 +227,6 @@ Légende : **Livrable** = ce qui doit exister à la fin ; **Validation** = comme
   de menus).
 - [x] **T6.4 Aide intégrée** (infobulles, page d'aide) en anglais.
 
-### Phase 7 — Équations d'état isothermes et pression (priorité basse)
-- [ ] **T7.1 Modèles.** BM3, BM4, Vinet, AP2, Keane ; P(V) et inversion V(P) numérique.
-- [ ] **T7.2 Base d'étalons.** `data/eos.toml` : Au, Pt, NaCl B1/B2, MgO, Ar, Re, Mo, Pb, hBN, Ne…
-  (paramètres de l'isotherme à 300 K), plusieurs références par étalon, avec DOI.
-  *Validation* : tests contre les tableaux publiés de chaque référence, et P = 16.033 GPa
-  (Au, Fratanduono21) pour le cas de `tests/data/REFERENCE.md`.
-- [ ] **T7.3 Incertitudes.** Propagation σ(V) → σ(P).
-- [ ] **T7.4 Interface EOS.** Panneau lié au cristal sélectionné : P mise à jour en direct quand on
-  glisse ou ajuste les raies, comparaison côte à côte des références.
-
 ### Phase 8 — Fonctions avancées
 - [ ] **T8.1** Phase Finder (recherche des phases de la base compatibles avec les pics observés).
 - [ ] **T8.2** Indexation de mailles inconnues (type CellFinder/DICVOL) : complexe, à évaluer.
@@ -246,6 +237,20 @@ Légende : **Livrable** = ce qui doit exister à la fin ; **Validation** = comme
 - [ ] **T9.1** Paquets : AppImage (Linux) et MSI ou installateur NSIS (Windows) via `cargo-dist`
   ou `cargo-packager`.
 - [ ] **T9.2** Documentation utilisateur (mdBook) et guide de migration depuis PDIndexer.
+
+### Reporté à une version ultérieure
+Hors de la version en cours, sur décision de l'utilisateur (2026-12-18). À reprendre seulement à
+sa demande (pas de case à cocher : ces tâches ne sont pas « la prochaine tâche »).
+- **T6.2 Export de figures** (voir phase 6).
+- **Ancienne phase 7 — Équations d'état isothermes et pression** (décision 11) :
+  - **T7.1 Modèles.** BM3, BM4, Vinet, AP2, Keane ; P(V) et inversion V(P) numérique.
+  - **T7.2 Base d'étalons.** `data/eos.toml` : Au, Pt, NaCl B1/B2, MgO, Ar, Re, Mo, Pb, hBN, Ne…
+    (paramètres de l'isotherme à 300 K), plusieurs références par étalon, avec DOI.
+    *Validation* : tests contre les tableaux publiés de chaque référence, et P = 16.033 GPa
+    (Au, Fratanduono21) pour le cas de `tests/data/REFERENCE.md`.
+  - **T7.3 Incertitudes.** Propagation σ(V) → σ(P).
+  - **T7.4 Interface EOS.** Panneau lié au cristal sélectionné : P mise à jour en direct quand on
+    glisse ou ajuste les raies, comparaison côte à côte des références.
 
 **Premier outil utile au laboratoire** = phases 0 → 4 : charger un `.xy`, choisir une ou plusieurs
 structures, caler la maille à la main, ajuster les raies et affiner la maille avec ses erreurs.
@@ -266,6 +271,7 @@ structures, caler la maille à la main, ajuster les raies et affiner la maille a
 | 8 | Diffusion du code | **Dépôt privé** |
 | 9 | Pondération des fits | **Poids uniformes** dans chaque fenêtre, erreurs recalées par le χ² réduit. Les intensités pyFAI/Dioptas sont normalisées, pas des comptages, et peuvent être négatives : pas de σ = √I. Une colonne σ fournie par un fichier est conservée pour un usage optionnel futur |
 | 10 | Fichier projet | **Données des profils incluses** dans le `.pfit` (comme les `.pdi` de PDIndexer) : le projet s'ouvre même si les `.xy` ont bougé ; le chemin d'origine est gardé pour information. Les fits sont stockés comme **résultats** (paramètres et erreurs), pas relancés à l'ouverture ; courbes et affinement de maille, entièrement déterminés par les fits, sont recalculés. JSON gzip, format versionné (une version plus récente est refusée) |
+| 11 | Pression | **Phase 7 (équations d'état, étalons, σ(P), panneau de pression) reportée** à une version ultérieure (décision de l'utilisateur, 2026-12-18) : pas nécessaire pour l'usage actuel. Son contenu est gardé dans « Reporté à une version ultérieure » (§3). La règle « jamais de décalage de zéro en 2θ » reste, pour la justesse des mailles |
 
 Autres décisions de périmètre : X synchrotron uniquement ; pas de prétraitement ni de soustraction
 de fond ; fits pic par pic comme PDIndexer ; **jamais de décalage de zéro en 2θ** ; EOS isothermes ;
@@ -315,3 +321,4 @@ Le Bail / Rietveld peut-être plus tard.
 | 2026-12-18 | T6.1 | Fichier projet `.pfit` (JSON compressé gzip, `serde_json` avec relecture exacte des flottants, `flate2` en Rust pur ; les deux étaient déjà dans le Cargo.lock). Contenu : profils avec leurs données (x, y, σ, λ, métadonnées, chemin d'origine, couleur, affichage), cristaux (groupe par symbole de Hall, maille, atomes ; maille de référence, dernière maille affinée, raies exclues, couleur), réglages de fit, axe / log / décalage du graphe, facteur de polarisation, dernier fit et série (résultats des pics ; courbes et affinements recalculés), décision 10. Noms stables sur disque pour toutes les énumérations ; NaN et infinis écrits en texte. Écriture dans un fichier temporaire renommé à la fin ; lecture et écriture hors du thread de l'interface. Interface : File ▸ Open Project… (Ctrl+Maj+O), Save Project (Ctrl+S), Save Project As… (Ctrl+Maj+S) ; un `.pfit` s'ouvre aussi par Open…, glisser-déposer, fichiers récents ou ligne de commande ; confirmation avant de remplacer une session non vide ; nom du projet dans le titre de la fenêtre. Forme sérialisable des cristaux dans `pressfit-cryst` (`CrystalRecord`). Tests : aller-retour complet (projet relu identique, affinements et courbes identiques), les 530 réglages retrouvés par leur symbole de Hall, cristaux de la base, version plus récente et autre fichier refusés, NaN, flottants exacts. T6.2 reportée (décision de l'utilisateur). Pas de suivi des modifications non enregistrées : à voir avec T6.3. Prochaine tâche : T6.3 |
 | 2026-12-18 | T6.3 | Annuler / rétablir (Edit ▸ Undo / Redo, Ctrl+Z, Ctrl+Maj+Z ou Ctrl+Y ; un champ texte actif garde Ctrl+Z pour son texte). Pas d'instrumentation de chaque modification : à la fin de chaque image, la session est comparée au dernier état enregistré (module `history`). Données des profils, fit et série partagés par `Arc` et comparés par identité (copie à l'écriture, `Arc::make_mut`) : comparaison et mémoire peu coûteuses. Le panneau Fit ne modifie plus la session lui-même : il renvoie l'action « cocher une raie / toutes » (`FitAction::Check`). Enregistré : profils (et affichage), cristaux (structure, maille, références, raies décochées, couleur, affichage), réglages de fit, dernier fit, série. Non enregistré : vue (axe, zoom, décalage), profil sélectionné, cristal actif. Regroupement en une étape : bouton de souris enfoncé (glisser une raie), champ texte actif, série en cours, changements à moins de 0,4 s (flèches maintenues). Suivre la sélection dans une série n'est pas une étape. 200 étapes gardées. Indisponible pendant un fit, une série, l'ouverture ou l'enregistrement d'un projet, un glisser de raie. Modifications non enregistrées : étoile dans le titre (« run.pfit* — Pressfit ») ; à la fermeture, Save / Don't Save / Cancel ; à l'ouverture d'un projet, confirmation. Seulement s'il y a du travail à perdre : projet modifié, ou cristaux jamais enregistrés (des profils seulement chargés sont encore dans leurs fichiers). Tests : pile d'annulation (regroupement, état enregistré, limite), aller-retour annuler / rétablir sur une vraie session (profil, cristal, maille, fit, raie décochée), glisser une raie à la souris = une étape annulable, aucune étape sur des images sans action avec toutes les fenêtres ouvertes, travail non enregistré et titre. Prochaine tâche : T6.4 (aide intégrée), à confirmer avec l'utilisateur |
 | 2026-12-18 | T6.4 | Fenêtre d'aide (Help ▸ Pressfit Help, F1 ; aussi Help ▸ Keyboard Shortcuts), en anglais, module `help`. Sept pages : déroulé type, graphe et souris, réglage manuel de la maille, réglages de fit, séries, projets et annuler / rétablir, raccourcis clavier (la page « différences avec PDIndexer » a été retirée à la demande de l'utilisateur). Raccourcis écrits à partir des mêmes constantes que les menus (Ctrl ou ⌘ selon la plateforme). Échap ferme. Infobulles existantes jugées suffisantes, pas d'ajout. Test : chaque page s'affiche, Échap ferme ; vue de l'aide ajoutée à l'aperçu PNG. Phase 6 terminée (T6.2 reportée). Prochaine tâche : phase 7 (équations d'état), ou phase 9 (diffusion) selon l'utilisateur |
+| 2026-12-18 | Replanification | Décision de l'utilisateur : **phase 7 (pression) reportée** à une version ultérieure, décision 11. Ses tâches T7.1 à T7.4 sont déplacées, inchangées, dans la nouvelle section « Reporté à une version ultérieure », avec T6.2. Périmètre (§1) mis à jour. Prochaine tâche : phase 8 ou phase 9, au choix de l'utilisateur |
