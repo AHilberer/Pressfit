@@ -149,7 +149,8 @@ The free cell parameters are refined by least squares on 1/d² of the fitted lin
 
 The refined parameters, the volume and their errors are shown under the table. A parameter the
 lines cannot determine (c from hk0 lines only) is reported. **Apply to crystal** sets the
-refined cell as the crystal's cell.
+refined cell as the crystal's cell; **Copy fitted cell** puts the refined parameters and volume
+with their errors on the clipboard, as two tab-separated lines (names, then values).
 
 ## Series
 

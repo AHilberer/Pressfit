@@ -1441,6 +1441,12 @@ impl PressfitApp {
                     }
                 }
             }
+            FitAction::CopyCell => {
+                if let Some(text) = self.fit_session.as_ref().and_then(|s| s.cell_text()) {
+                    ctx.copy_text(text);
+                    self.status = Some((StatusKind::Info, "Refined cell copied".to_owned()));
+                }
+            }
             FitAction::Copy => {
                 if let Some(text) = self.fit_table_text('\t') {
                     ctx.copy_text(text);

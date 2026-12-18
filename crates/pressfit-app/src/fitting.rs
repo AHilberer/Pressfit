@@ -300,6 +300,31 @@ impl FitSession {
         convert(d, Axis::DSpacing, self.axis, self.wavelength).ok()
     }
 
+    /// The refined cell as two tab-separated lines, in plain ASCII: the free parameters and the
+    /// volume with their errors (1σ), full precision. `None` without a refined cell.
+    pub fn cell_text(&self) -> Option<String> {
+        let refinement = self.refined_cell()?;
+        let mut header = Vec::new();
+        let mut values = Vec::new();
+        for parameter in CellParameter::ALL {
+            if !self.constraints.is_free(parameter) {
+                continue;
+            }
+            header.push(format!("{} ({})", parameter.label(), parameter.unit()));
+            header.push(format!("σ {}", parameter.label()));
+            values.push(refinement.cell.get(parameter));
+            values.push(refinement.error(parameter));
+        }
+        header.extend(["V (Å³)".to_owned(), "σ V".to_owned()]);
+        values.extend([refinement.cell.volume(), refinement.volume_error]);
+        let values: Vec<String> = values.iter().map(|v| format!("{v}")).collect();
+        Some(pressfit_io::to_ascii(&format!(
+            "{}\n{}",
+            header.join("\t"),
+            values.join("\t")
+        )))
+    }
+
     /// The fitted lines as a table, header row first (`separator`: the field separator it will
     /// be written with, removed from the labels). Lines that were not fitted are left out.
     pub fn table(&self, cell: &UnitCell, separator: char) -> Vec<Vec<String>> {
@@ -394,6 +419,8 @@ pub enum FitAction {
     /// The weighting changed: refine again.
     Reweighted,
     ApplyCell,
+    /// Copy the refined cell and its errors.
+    CopyCell,
     Copy,
     Export,
     /// Fit the active crystal on every profile.
@@ -748,13 +775,25 @@ fn refinement_summary(ui: &mut egui::Ui, session: &FitSession) -> Option<FitActi
                     format!("Not determined by these lines: {}", names.join(", ")),
                 );
             }
-            if ui
-                .button("Apply to crystal")
-                .on_hover_text("Set the refined cell as the cell of the crystal")
-                .clicked()
-            {
-                action = Some(FitAction::ApplyCell);
-            }
+            ui.horizontal(|ui| {
+                if ui
+                    .button("Apply to crystal")
+                    .on_hover_text("Set the refined cell as the cell of the crystal")
+                    .clicked()
+                {
+                    action = Some(FitAction::ApplyCell);
+                }
+                if ui
+                    .button("Copy fitted cell")
+                    .on_hover_text(
+                        "Copy the refined parameters and volume with their errors (1σ), \
+                         tab-separated",
+                    )
+                    .clicked()
+                {
+                    action = Some(FitAction::CopyCell);
+                }
+            });
         }
     }
     ui.horizontal(|ui| {
@@ -848,5 +887,19 @@ mod tests {
         assert_eq!(table[1][1], "111");
         assert!(table[1..].iter().all(|row| !row[3].is_empty()));
         assert!(!table.iter().any(|row| row[1] == "511 + 333"));
+
+        let text = session.cell_text().unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "a (A)\tsigma a\tV (A^3)\tsigma V");
+        let values: Vec<f64> = lines[1].split('\t').map(|v| v.parse().unwrap()).collect();
+        assert_eq!(
+            values,
+            [
+                refinement.cell.a(),
+                refinement.error(CellParameter::A),
+                refinement.cell.volume(),
+                refinement.volume_error
+            ]
+        );
     }
 }
