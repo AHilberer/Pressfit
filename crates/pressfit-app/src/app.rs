@@ -18,6 +18,7 @@ use crate::crystals::{
     StructureEditor,
 };
 use crate::fitting::{self, FitAction, FitInput, FitJob, FitSession, FitSettings, PanelState};
+use crate::help::{self, HelpWindow, Topic};
 use crate::history::{self, CrystalState, History, Shared, Snapshot};
 use crate::loading::WavelengthUnit;
 use crate::loading::{self, DialogAction, FilePicker, FileRequest, MissingInfoDialog, PendingFile};
@@ -29,20 +30,21 @@ use crate::prefs::{self, Preferences};
 use crate::project::{self, ProjectEvent, ProjectFile, ProjectJob, Session, SessionView};
 use crate::series::{SeriesAction, SeriesWindow};
 
-const QUIT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Q);
-const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
-const LIBRARY: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::L);
-const IMPORT_CIF: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::I);
-const REMOVE_PROFILE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Backspace);
-const OPEN_PROJECT: KeyboardShortcut =
+pub(crate) const QUIT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Q);
+pub(crate) const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
+pub(crate) const LIBRARY: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::L);
+pub(crate) const IMPORT_CIF: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::I);
+pub(crate) const REMOVE_PROFILE: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND, Key::Backspace);
+pub(crate) const OPEN_PROJECT: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::O);
-const SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
-const UNDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
-const REDO: KeyboardShortcut =
+pub(crate) const SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
+pub(crate) const UNDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
+pub(crate) const REDO: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z);
 /// Second shortcut for redo, usual on Windows and Linux.
-const REDO_ALT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Y);
-const SAVE_AS: KeyboardShortcut =
+pub(crate) const REDO_ALT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Y);
+pub(crate) const SAVE_AS: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::S);
 
 /// Range accepted for the saved interface scale.
@@ -134,6 +136,7 @@ pub struct PressfitApp {
     batch: Option<Arc<BatchRun>>,
     batch_job: BatchJob,
     series_window: SeriesWindow,
+    help_window: HelpWindow,
     /// File of the project, once opened or saved: where Save writes.
     project_path: Option<PathBuf>,
     project_job: ProjectJob,
@@ -204,6 +207,7 @@ impl PressfitApp {
             batch: None,
             batch_job: BatchJob::default(),
             series_window: SeriesWindow::default(),
+            help_window: HelpWindow::default(),
             project_path: None,
             project_job: ProjectJob::default(),
             project_to_open: None,
@@ -1706,6 +1710,9 @@ impl PressfitApp {
         if ui.input_mut(|i| i.consume_shortcut(&LIBRARY)) {
             self.library_window.show_window();
         }
+        if ui.input_mut(|i| i.consume_shortcut(&help::HELP)) {
+            self.help_window.open = !self.help_window.open;
+        }
         if ui.input_mut(|i| i.consume_shortcut(&fitting::FIT)) {
             self.start_fit(ui.ctx());
         }
@@ -1810,6 +1817,7 @@ impl PressfitApp {
         ) {
             self.handle_series_action(ui.ctx(), action);
         }
+        self.help_window.show(ui.ctx());
         self.confirm_open_dialog(ui.ctx());
         self.confirm_close_dialog(ui.ctx());
         let continuing = ui.input(|i| i.pointer.any_down())
@@ -1932,8 +1940,20 @@ impl PressfitApp {
                 ));
             });
             ui.menu_button("Help", |ui| {
+                let help = egui::Button::new("Pressfit Help")
+                    .shortcut_text(ui.ctx().format_shortcut(&help::HELP));
+                if ui.add(help).clicked() {
+                    self.help_window.open_at(Topic::GettingStarted);
+                }
+                if ui.button("Keyboard Shortcuts").clicked() {
+                    self.help_window.open_at(Topic::Shortcuts);
+                }
+                if ui.button("Coming from PDIndexer").clicked() {
+                    self.help_window.open_at(Topic::FromPdIndexer);
+                }
+                ui.separator();
                 ui.label(format!("Pressfit {}", env!("CARGO_PKG_VERSION")));
-                ui.label("Peak fitting and cell refinement for synchrotron X-ray diffraction.");
+                ui.weak("Peak fitting and cell refinement for synchrotron X-ray diffraction.");
             });
         });
     }
@@ -3554,6 +3574,7 @@ mod tests {
             (egui::Theme::Dark, "crystals"),
             (egui::Theme::Light, "browser"),
             (egui::Theme::Dark, "series"),
+            (egui::Theme::Light, "help"),
         ] {
             let dialog = name == "dialog";
             let windows = name == "crystals";
@@ -3618,6 +3639,9 @@ mod tests {
                             app.start_series(ui.ctx());
                             wait_for_series(&mut app);
                             app.series_window.open = true;
+                        }
+                        if name == "help" {
+                            app.help_window.open_at(Topic::Cell);
                         }
                         if dark {
                             app.plot = PlotSettings {
