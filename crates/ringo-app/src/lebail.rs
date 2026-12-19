@@ -24,7 +24,7 @@ use crate::fitting::FitCurve;
 const REFLECTION_MARGIN: f64 = 1.0;
 
 /// Settings of the Le Bail panel.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LeBailUiSettings {
     /// Terms of the Chebyshev background.
     pub background_terms: usize,
@@ -37,6 +37,35 @@ pub struct LeBailUiSettings {
     pub shared_widths: bool,
     /// 2θ range of the fit (degrees); the whole profile when `None`.
     pub range: Option<(f64, f64)>,
+    /// Excluded 2θ regions (degrees, low < high), sorted and disjoint.
+    pub excluded: Vec<(f64, f64)>,
+}
+
+impl LeBailUiSettings {
+    /// True if 2θ (degrees) is in an excluded region.
+    pub fn is_excluded(&self, two_theta: f64) -> bool {
+        self.excluded
+            .iter()
+            .any(|&(low, high)| (low..=high).contains(&two_theta))
+    }
+
+    /// Adds an excluded region, merged with those it overlaps.
+    pub fn exclude(&mut self, (a, b): (f64, f64)) {
+        let (mut low, mut high) = (a.min(b), a.max(b));
+        if !matches!(high.partial_cmp(&low), Some(std::cmp::Ordering::Greater)) {
+            return;
+        }
+        self.excluded.retain(|&(l, h)| {
+            let overlaps = l <= high && h >= low;
+            if overlaps {
+                low = low.min(l);
+                high = high.max(h);
+            }
+            !overlaps
+        });
+        self.excluded.push((low, high));
+        self.excluded.sort_by(|x, y| x.0.total_cmp(&y.0));
+    }
 }
 
 impl Default for LeBailUiSettings {
@@ -49,6 +78,7 @@ impl Default for LeBailUiSettings {
             refine_widths: true,
             shared_widths: false,
             range: None,
+            excluded: Vec::new(),
         }
     }
 }
@@ -89,6 +119,10 @@ pub struct LeBailSession {
     pub result: Result<LeBailOutcome, String>,
     /// Calculated profile and difference, on the profile axis.
     pub curves: Vec<FitCurve>,
+    /// Points of the range left out by the excluded regions.
+    pub excluded_points: usize,
+    /// Lines whose core is in an excluded region ("Au 111"): not fitted, intensity zero.
+    pub unobserved: Vec<String>,
 }
 
 impl LeBailSession {
@@ -138,9 +172,14 @@ impl LeBailSession {
 pub fn run(input: LeBailInput, progress: impl FnMut(LeBailProgress) -> bool) -> LeBailSession {
     let crystals = input.phases.iter().map(|p| p.crystal).collect();
     let names = input.phases.iter().map(|p| p.name.clone()).collect();
-    let (result, curves) = match refine(&input, progress) {
-        Ok((outcome, curves)) => (Ok(outcome), curves),
-        Err(error) => (Err(error), Vec::new()),
+    let (result, curves, excluded_points, unobserved) = match refine(&input, progress) {
+        Ok(refined) => (
+            Ok(refined.outcome),
+            refined.curves,
+            refined.excluded_points,
+            refined.unobserved,
+        ),
+        Err(error) => (Err(error), Vec::new(), 0, Vec::new()),
     };
     LeBailSession {
         profile: input.profile,
@@ -148,13 +187,23 @@ pub fn run(input: LeBailInput, progress: impl FnMut(LeBailProgress) -> bool) -> 
         names,
         result,
         curves,
+        excluded_points,
+        unobserved,
     }
+}
+
+/// What [`refine`] returns besides errors.
+struct Refined {
+    outcome: LeBailOutcome,
+    curves: Vec<FitCurve>,
+    excluded_points: usize,
+    unobserved: Vec<String>,
 }
 
 fn refine(
     input: &LeBailInput,
     progress: impl FnMut(LeBailProgress) -> bool,
-) -> Result<(LeBailOutcome, Vec<FitCurve>), String> {
+) -> Result<Refined, String> {
     let wavelength = input.wavelength;
     // Points on 2θ, sorted (a d axis runs the other way); `order` maps them back.
     let two_theta: Vec<Option<f64>> = input
@@ -216,7 +265,12 @@ fn refine(
         }
         model.phases.push(model_phase);
     }
-    let data = LeBailData::new(&x, &y, sigma.as_deref(), settings.weighting, |_| true)
+    let kept = |t: f64| !settings.is_excluded(t);
+    let excluded_points = x.iter().filter(|&&t| !kept(t)).count();
+    if x.len() - excluded_points < 10 {
+        return Err("Too few points outside the excluded regions".to_owned());
+    }
+    let data = LeBailData::new(&x, &y, sigma.as_deref(), settings.weighting, kept)
         .map_err(|e| e.to_string())?;
     estimate_background(&mut model, &data);
     let fixed = model
@@ -236,12 +290,36 @@ fn refine(
         refine_le_bail(&model, &data, &refinement, progress).map_err(|e| e.to_string())?;
     let mut calculated = vec![0.0; x.len()];
     outcome.model.calculate(&x, &mut calculated);
+    // No difference where the points are excluded: the curve breaks there.
+    let residual = x
+        .iter()
+        .zip(y.iter().zip(&calculated))
+        .map(|(&t, (o, c))| if kept(t) { o - c } else { f64::NAN })
+        .collect();
+    let unobserved = outcome
+        .model
+        .unobserved_reflections(data.two_theta())
+        .into_iter()
+        .map(|(phase, family)| {
+            let hkl = outcome.model.phases[phase].reflections[family].hkl;
+            format!(
+                "{} {}",
+                input.phases[phase].name,
+                ringo_cryst::format_hkl(hkl)
+            )
+        })
+        .collect();
     let curve = FitCurve {
         x: order.iter().map(|&i| input.x[i]).collect(),
-        residual: y.iter().zip(&calculated).map(|(o, c)| o - c).collect(),
+        residual,
         model: calculated,
     };
-    Ok((outcome, vec![curve]))
+    Ok(Refined {
+        outcome,
+        curves: vec![curve],
+        excluded_points,
+        unobserved,
+    })
 }
 
 enum Message {
@@ -322,6 +400,8 @@ pub enum LeBailAction {
     /// Set the refined cell of this phase (index in the session) as the crystal's cell.
     ApplyCell(usize),
     Copy,
+    /// Start or end drawing excluded regions on the plot.
+    ToggleExclude,
 }
 
 /// State of the job and of the selection, for the panel.
@@ -335,6 +415,8 @@ pub struct LeBailPanelState<'a> {
     /// 2θ range (degrees) of the plot view and of the selected profile.
     pub view: Option<(f64, f64)>,
     pub profile: Option<(f64, f64)>,
+    /// Excluded regions are being drawn on the plot.
+    pub exclude_mode: bool,
 }
 
 /// "Range" group: the whole profile, or a 2θ window set by hand or from the plot view.
@@ -390,6 +472,59 @@ fn range_controls(ui: &mut egui::Ui, range: &mut Option<(f64, f64)>, state: &LeB
             *range = Some(view);
         }
     });
+}
+
+/// "Exclude" toggle and the list of excluded regions, each with its remove button.
+fn excluded_regions(
+    ui: &mut egui::Ui,
+    excluded: &mut Vec<(f64, f64)>,
+    exclude_mode: bool,
+) -> Option<LeBailAction> {
+    let mut action = None;
+    if ui
+        .selectable_label(exclude_mode, "Exclude regions")
+        .on_hover_text(
+            "On the plot, drag to exclude a 2θ region from the fit (diamond, gasket, unknown \
+             phase…), click a region to remove it. Esc or this button to finish",
+        )
+        .clicked()
+    {
+        action = Some(LeBailAction::ToggleExclude);
+    }
+    if excluded.is_empty() {
+        ui.weak(if exclude_mode {
+            "drag on the plot"
+        } else {
+            "none"
+        });
+        return action;
+    }
+    let mut removed = None;
+    for (index, &(low, high)) in excluded.iter().enumerate() {
+        // Kept together when the row wraps.
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.label(format!("{low:.3}–{high:.3}°"));
+            if ui
+                .small_button("×")
+                .on_hover_text("Include this region again")
+                .clicked()
+            {
+                removed = Some(index);
+            }
+        });
+    }
+    if let Some(index) = removed {
+        excluded.remove(index);
+    }
+    if ui
+        .button("Clear")
+        .on_hover_text("Include every region again")
+        .clicked()
+    {
+        excluded.clear();
+    }
+    action
 }
 
 /// Settings rows and results.
@@ -503,6 +638,14 @@ pub fn le_bail_panel(
             });
         });
     });
+    ui.horizontal_wrapped(|ui| {
+        ui.add_enabled_ui(!state.running, |ui| {
+            if let Some(clicked) = excluded_regions(ui, &mut settings.excluded, state.exclude_mode)
+            {
+                action = Some(clicked);
+            }
+        });
+    });
     ui.separator();
     let Some(session) = session else {
         ui.weak("Select a profile, tick the crystals to include, then Refine.");
@@ -574,7 +717,24 @@ pub fn le_bail_panel(
                             ui.end_row();
                         }
                     });
-                ui.weak(format!("{} points, {} parameters", s.points, s.parameters));
+                ui.weak(if session.excluded_points > 0 {
+                    format!(
+                        "{} points ({} excluded), {} parameters",
+                        s.points, session.excluded_points, s.parameters
+                    )
+                } else {
+                    format!("{} points, {} parameters", s.points, s.parameters)
+                });
+                if !session.unobserved.is_empty() {
+                    ui.weak(format!(
+                        "Not fitted (excluded): {}",
+                        session.unobserved.join(", ")
+                    ))
+                    .on_hover_text(
+                        "Lines whose core is in an excluded region: their intensity is not \
+                             determined and is left at zero",
+                    );
+                }
                 if outcome.stopped {
                     ui.colored_label(ui.visuals().warn_fg_color, "Stopped before the end");
                 }
@@ -732,5 +892,68 @@ mod tests {
         // A window with almost no point.
         let empty = run(input(Some((8.0, 8.01))), |_| true);
         assert_eq!(empty.result.unwrap_err(), "Too few points in the 2θ range");
+    }
+
+    #[test]
+    fn excluded_regions_merge() {
+        let mut settings = LeBailUiSettings::default();
+        settings.exclude((12.0, 11.0));
+        settings.exclude((20.0, 21.0));
+        assert_eq!(settings.excluded, [(11.0, 12.0), (20.0, 21.0)]);
+        // Overlapping both: one region.
+        settings.exclude((11.5, 20.5));
+        assert_eq!(settings.excluded, [(11.0, 21.0)]);
+        settings.exclude((5.0, 5.0));
+        settings.exclude((f64::NAN, 6.0));
+        assert_eq!(settings.excluded, [(11.0, 21.0)]);
+        assert!(settings.is_excluded(11.0) && settings.is_excluded(15.0));
+        assert!(!settings.is_excluded(10.9) && !settings.is_excluded(21.1));
+    }
+
+    #[test]
+    fn excluded_points_are_left_out() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/data/xy/gold_dioptas.xy"
+        );
+        let profile = ringo_io::read_xy(path).unwrap();
+        let wavelength = profile.wavelength().unwrap();
+        let group = ringo_cryst::SpaceGroup::from_symbol("Fm-3m").unwrap();
+        let gold = Crystal::new("Au", group, UnitCell::cubic(3.977).unwrap(), Vec::new()).unwrap();
+        // 200 of gold at about 10.78°: excluded.
+        let region = (10.6, 11.0);
+        let mut settings = LeBailUiSettings::default();
+        settings.exclude(region);
+        let session = run(
+            LeBailInput {
+                profile: 0,
+                x: profile.x().to_vec(),
+                y: profile.y().to_vec(),
+                sigma: None,
+                axis: Axis::TwoTheta,
+                wavelength,
+                phases: vec![PhaseInput {
+                    crystal: 0,
+                    name: "Au".to_owned(),
+                    crystal_data: gold,
+                }],
+                settings,
+            },
+            |_| true,
+        );
+        let outcome = session.result.as_ref().unwrap();
+        let inside = |x: &f64| (region.0..=region.1).contains(x);
+        let excluded = profile.x().iter().filter(|x| inside(x)).count();
+        assert!(excluded > 10);
+        assert_eq!(session.excluded_points, excluded);
+        assert_eq!(outcome.statistics.points, profile.x().len() - excluded);
+        assert_eq!(session.unobserved, ["Au 200"]);
+        // The difference breaks over the region; the calculated curve does not.
+        let curve = &session.curves[0];
+        for (i, x) in curve.x.iter().enumerate() {
+            assert_eq!(curve.residual[i].is_nan(), inside(x));
+            assert!(curve.model[i].is_finite());
+        }
+        assert!((3.9742..3.9817).contains(&outcome.model.phases[0].cell().a()));
     }
 }

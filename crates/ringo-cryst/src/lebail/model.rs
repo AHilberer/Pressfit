@@ -39,6 +39,9 @@ pub const DEFAULT_PEAK_WINDOW: f64 = 20.0;
 /// below.
 pub const DEFAULT_MAX_FWHM: f64 = 1.0;
 
+/// Fewest points within one FWHM of a peak inside the data for its intensity to be extracted.
+pub const CORE_POINTS: usize = 3;
+
 /// Degrees per radian.
 const DEGREES: f64 = 180.0 / PI;
 
@@ -549,6 +552,12 @@ impl LeBailModel {
                 let Ok(Some(geometry)) = self.geometry(phase, width, family.hkl) else {
                     continue;
                 };
+                if !self.core_is_observed(&geometry, two_theta) {
+                    // Inside the data but its core is excluded: only its tails would be seen,
+                    // which do not determine it. It is left out of the model.
+                    updates.push((phase_index, reflection_index, 0.0));
+                    continue;
+                }
                 let peak = pseudo_voigt(&geometry, 1.0);
                 let (mut weighted, mut total) = (0.0, 0.0);
                 for i in self.window(&geometry, two_theta) {
@@ -571,6 +580,43 @@ impl LeBailModel {
     }
 
     /// Indices of the points within the peak window.
+    /// Families inside the span of `two_theta` (the kept points) with fewer than
+    /// [`CORE_POINTS`] points within one FWHM of their position: their core is in an excluded
+    /// region, so their intensity is not extracted and stays at zero. As (phase, family)
+    /// indices.
+    #[must_use]
+    pub fn unobserved_reflections(&self, two_theta: &[f64]) -> Vec<(usize, usize)> {
+        let mut unobserved = Vec::new();
+        for (phase_index, phase) in self.phases.iter().enumerate() {
+            let Some(width) = self.width(phase_index) else {
+                continue;
+            };
+            for (reflection_index, family) in phase.reflections.iter().enumerate() {
+                if let Ok(Some(geometry)) = self.geometry(phase, width, family.hkl)
+                    && !self.core_is_observed(&geometry, two_theta)
+                {
+                    unobserved.push((phase_index, reflection_index));
+                }
+            }
+        }
+        unobserved
+    }
+
+    /// False for a peak inside the span of `two_theta` with fewer than [`CORE_POINTS`] points
+    /// within one FWHM of its position. A peak outside the span (beyond the fit range) is
+    /// "observed" through its tail, which reaches into the data.
+    fn core_is_observed(&self, geometry: &PeakGeometry, two_theta: &[f64]) -> bool {
+        let (Some(&first), Some(&last)) = (two_theta.first(), two_theta.last()) else {
+            return false;
+        };
+        if !(first..=last).contains(&geometry.position) {
+            return true;
+        }
+        let start = two_theta.partition_point(|&x| x < geometry.position - geometry.fwhm);
+        let end = two_theta.partition_point(|&x| x <= geometry.position + geometry.fwhm);
+        end.saturating_sub(start) >= CORE_POINTS
+    }
+
     pub(super) fn window(
         &self,
         geometry: &PeakGeometry,
@@ -924,6 +970,53 @@ mod tests {
         model.max_fwhm = 0.015;
         model.calculate(&x, &mut shared);
         assert!(shared.iter().all(|v| v.is_nan()));
+    }
+
+    #[test]
+    fn excluded_cores_are_not_extracted() {
+        let mut truth = LeBailModel::new(
+            LAMBDA,
+            ChebyshevBackground::flat(8.0, 20.0, 1, 5.0).unwrap(),
+        );
+        truth.phases.push(gold(PeakWidth::constant(0.03, 0.5)));
+        let x = grid(8.0, 20.0, 0.005);
+        let mut y = vec![0.0; x.len()];
+        truth.calculate(&x, &mut y);
+        // 111 of gold (λ = 0.3738 Å, a = 4.0782 Å) at about 9.10°: its core is excluded.
+        let position = 9.10;
+        let keep: Vec<usize> = (0..x.len())
+            .filter(|&i| (x[i] - position).abs() > 0.08)
+            .collect();
+        let (kx, ky): (Vec<f64>, Vec<f64>) = keep.iter().map(|&i| (x[i], y[i])).unzip();
+        let mut model = truth.clone();
+        for family in &mut model.phases[0].reflections {
+            family.intensity *= 2.0;
+        }
+        assert!(model.extract_intensities(&kx, &ky));
+        let unobserved = model.unobserved_reflections(&kx);
+        assert_eq!(unobserved.len(), 1);
+        let (phase, family) = unobserved[0];
+        assert_eq!(model.phases[phase].reflections[family].hkl, [1, 1, 1]);
+        assert!(model.phases[0].reflections[family].intensity == 0.0);
+        // The others in the data are extracted as usual (those beyond 20° are out of reach).
+        let mut checked = 0;
+        for (index, (found, expected)) in model.phases[0]
+            .reflections
+            .iter()
+            .zip(&truth.phases[0].reflections)
+            .enumerate()
+        {
+            let d = model.phases[0].cell().d_spacing(found.hkl).unwrap();
+            let position = 2.0 * (LAMBDA / (2.0 * d)).asin().to_degrees();
+            if index != family && position < 19.5 {
+                checked += 1;
+                let ratio = found.intensity / expected.intensity;
+                assert!((ratio - 1.0).abs() < 0.1, "{:?}: {ratio}", found.hkl);
+            }
+        }
+        assert!(checked >= 3);
+        // Without the gap, every family is observed.
+        assert!(truth.unobserved_reflections(&x).is_empty());
     }
 
     #[test]

@@ -27,8 +27,8 @@ use crate::lebail::{
 use crate::loading::WavelengthUnit;
 use crate::loading::{self, DialogAction, FilePicker, FileRequest, MissingInfoDialog, PendingFile};
 use crate::plot::{
-    self, CrystalOverlay, LineDragEvent, LineHit, PALETTE, PlotContext, PlotEntry, PlotSettings,
-    Readout,
+    self, CrystalOverlay, ExclusionEvent, LineDragEvent, LineHit, PALETTE, PlotContext, PlotEntry,
+    PlotSettings, Readout,
 };
 use crate::prefs::{self, Preferences};
 use crate::project::{self, ProjectEvent, ProjectFile, ProjectJob, Session, SessionView};
@@ -117,6 +117,8 @@ pub struct RingoApp {
     pointer: Option<(f64, f64)>,
     /// x range of the plot view at the last frame (plot axis units).
     view_x: Option<(f64, f64)>,
+    /// The left button draws Le Bail excluded regions on the plot.
+    exclude_mode: bool,
     /// Visible profiles that could not be drawn at the previous frame, with the reason.
     skipped: Vec<String>,
     show_profiles: bool,
@@ -206,6 +208,7 @@ impl RingoApp {
             drawn_axis: None,
             pointer: None,
             view_x: None,
+            exclude_mode: false,
             skipped: Vec::new(),
             show_profiles: true,
             show_inspector: true,
@@ -1224,7 +1227,7 @@ impl RingoApp {
             axis: profile.axis(),
             wavelength,
             phases,
-            settings: self.le_bail_settings,
+            settings: self.le_bail_settings.clone(),
         };
         self.le_bail_job.start(ctx, input);
         self.show_fit_panel = true;
@@ -1277,6 +1280,7 @@ impl RingoApp {
                     }
                 }
             }
+            LeBailAction::ToggleExclude => self.exclude_mode = !self.exclude_mode,
             LeBailAction::Copy => {
                 if let Some(text) = self.le_bail_session.as_ref().and_then(|s| s.text()) {
                     ctx.copy_text(text);
@@ -1762,6 +1766,7 @@ impl RingoApp {
                     .collect(),
                 view: self.view_two_theta(),
                 profile: self.profile_two_theta(),
+                exclude_mode: self.exclude_mode,
             };
             let action = crate::lebail::le_bail_panel(
                 ui,
@@ -1845,6 +1850,24 @@ impl RingoApp {
 
     /// Wavelength used to convert the cursor position: the selected profile's, else the first
     /// known one.
+    /// Adds or removes a Le Bail excluded region drawn on the plot.
+    fn handle_exclusion(&mut self, event: ExclusionEvent) {
+        match event {
+            ExclusionEvent::Add(a, b) => {
+                if let Some(region) = self.plot_to_two_theta((a, b)) {
+                    self.le_bail_settings.exclude(region);
+                }
+            }
+            ExclusionEvent::Remove(x) => {
+                if let Some((t, _)) = self.plot_to_two_theta((x, x)) {
+                    self.le_bail_settings
+                        .excluded
+                        .retain(|&(low, high)| !(low..=high).contains(&t));
+                }
+            }
+        }
+    }
+
     /// 2θ range (degrees) of the plot view, inside the selected profile, with its wavelength.
     fn view_two_theta(&self) -> Option<(f64, f64)> {
         let (low, high) = self.plot_to_two_theta(self.view_x?)?;
@@ -2714,13 +2737,30 @@ impl RingoApp {
         } else if !down {
             self.pressed_on_line = false;
         }
-        let line_mode = self.line_drag.is_some() || self.pressed_on_line || over_line;
-        let fit_range = if self.fit_mode == FitMode::LeBail && self.show_fit_panel {
-            self.le_bail_settings
-                .range
-                .and_then(|range| self.two_theta_to_plot(range))
+        let le_bail_shown = self.fit_mode == FitMode::LeBail && self.show_fit_panel;
+        // The exclusion mode only lives with the Le Bail panel, and not during a refinement.
+        if !le_bail_shown
+            || self.le_bail_job.is_running()
+            || ui.input(|i| i.key_pressed(egui::Key::Escape))
+        {
+            self.exclude_mode = false;
+        }
+        let exclude_mode = self.exclude_mode;
+        let line_mode =
+            !exclude_mode && (self.line_drag.is_some() || self.pressed_on_line || over_line);
+        let (fit_range, excluded) = if le_bail_shown {
+            (
+                self.le_bail_settings
+                    .range
+                    .and_then(|range| self.two_theta_to_plot(range)),
+                self.le_bail_settings
+                    .excluded
+                    .iter()
+                    .filter_map(|&region| self.two_theta_to_plot(region))
+                    .collect(),
+            )
         } else {
-            None
+            (None, Vec::new())
         };
         let context = PlotContext {
             settings: &self.plot,
@@ -2729,6 +2769,8 @@ impl RingoApp {
             reset,
             line_mode,
             fit_range,
+            excluded: &excluded,
+            exclude_mode,
         };
         let outcome = plot::show_plot(ui, &entries, &context);
         drop(overlays);
@@ -2745,6 +2787,9 @@ impl RingoApp {
         }
         self.pointer = outcome.pointer_x.zip(outcome.pointer_y);
         self.view_x = outcome.view_x;
+        if let Some(event) = outcome.exclusion {
+            self.handle_exclusion(event);
+        }
         self.skipped = outcome
             .skipped
             .into_iter()
@@ -3490,6 +3535,61 @@ mod tests {
 
     /// The real gesture: hover a line of the active crystal, drag it with the left button. The
     /// cell follows and the view does not zoom.
+    #[test]
+    fn excluding_regions_with_the_mouse() {
+        use egui_kittest::kittest::Queryable;
+        let mut app = RingoApp::new(&egui::Context::default());
+        app.load_files(&[corpus("gold_dioptas.xy")]);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size([1280.0, 800.0])
+            .build_ui_state(
+                |ui, app: &mut RingoApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
+                    app.show(ui);
+                },
+                app,
+            );
+        harness.run();
+        harness.get_by_label("Le Bail").click();
+        harness.run();
+        harness.get_by_label("Exclude regions").click();
+        harness.run();
+        assert!(harness.state().exclude_mode);
+
+        // A drag across the plot: one region, in 2θ, where the pointer went.
+        let (start, end) = (egui::pos2(520.0, 250.0), egui::pos2(580.0, 250.0));
+        harness.drag_at(start);
+        harness.step();
+        for x in [530.0, 550.0, 580.0] {
+            harness.hover_at(egui::pos2(x, 250.0));
+            harness.step();
+        }
+        harness.drop_at(end);
+        harness.run();
+        let excluded = harness.state().le_bail_settings.excluded.clone();
+        assert_eq!(excluded.len(), 1);
+        let (low, high) = excluded[0];
+        let view = harness.state().view_x.unwrap();
+        assert!(
+            view.0 < low && low < high && high < view.1,
+            "{excluded:?} in {view:?}"
+        );
+        // No zoom meanwhile.
+        assert_eq!(harness.state().view_x.unwrap(), view);
+        // Listed in the panel.
+        harness.get_by_label(&format!("{low:.3}–{high:.3}°"));
+
+        // A click inside removes it; Esc ends the mode.
+        harness.drag_at(egui::pos2(550.0, 250.0));
+        harness.drop_at(egui::pos2(550.0, 250.0));
+        harness.run();
+        assert!(harness.state().le_bail_settings.excluded.is_empty());
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        assert!(!harness.state().exclude_mode);
+    }
+
     #[test]
     fn dragging_a_line_with_the_mouse() {
         let mut app = RingoApp::new(&egui::Context::default());

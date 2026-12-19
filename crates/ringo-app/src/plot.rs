@@ -223,6 +223,17 @@ pub struct PlotOutcome {
     pub line_drag: Option<LineDragEvent>,
     /// x range of the view drawn this frame.
     pub view_x: Option<(f64, f64)>,
+    /// Excluded region drawn or clicked in the exclusion mode.
+    pub exclusion: Option<ExclusionEvent>,
+}
+
+/// Edits of the excluded regions on the plot (x in plot axis units).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ExclusionEvent {
+    /// A region was dragged from one x to the other.
+    Add(f64, f64),
+    /// A click at this x (removes the region under it).
+    Remove(f64),
 }
 
 /// Margin around the data in the widest view, as a fraction of the data range (same as the
@@ -378,6 +389,11 @@ pub struct PlotContext<'a> {
     pub line_mode: bool,
     /// x range of a fit (plot axis units): the plot is greyed outside it.
     pub fit_range: Option<(f64, f64)>,
+    /// Excluded regions of the fit (plot axis units), drawn over the plot.
+    pub excluded: &'a [(f64, f64)],
+    /// The left button draws excluded regions (drag) and removes them (click) instead of
+    /// zooming.
+    pub exclude_mode: bool,
 }
 
 /// Draws the plot filling `ui`.
@@ -452,13 +468,20 @@ pub fn show_plot(
                         for p in &residual {
                             data_min[1] = data_min[1].min(p[1]);
                         }
-                        lines.push(
-                            Line::new("residual", PlotPoints::new(residual))
-                                .color(Color32::GRAY)
-                                .width(1.0)
-                                // Its height is shifted: the hover value would be misleading.
-                                .allow_hover(false),
-                        );
+                        // Not-a-number values (excluded points) break the curve.
+                        for segment in residual
+                            .split(|p| !p[1].is_finite())
+                            .filter(|segment| segment.len() > 1)
+                        {
+                            lines.push(
+                                Line::new("residual", PlotPoints::new(segment.to_vec()))
+                                    .color(Color32::GRAY)
+                                    .width(1.0)
+                                    // Its height is shifted: the hover value would be
+                                    // misleading.
+                                    .allow_hover(false),
+                            );
+                        }
                     }
                 }
             }
@@ -480,8 +503,9 @@ pub fn show_plot(
             .grid_color(ui.visuals().text_color().gamma_multiply(GRID_OPACITY))
             .label_formatter(move |hover| hover_label(hover, log_scale)),
     );
-    if context.line_mode {
-        // No zoom rectangle while a line is grabbed (Extra2 is never used for that).
+    if context.line_mode || context.exclude_mode {
+        // No zoom rectangle while a line is grabbed or regions are drawn (Extra2 is never used
+        // for that).
         plot = plot.boxed_zoom_pointer_button(egui::PointerButton::Extra2);
     }
     if let Some((low, high)) = default_x_range(settings.axis, data_min[0], data_max[0]) {
@@ -504,6 +528,10 @@ pub fn show_plot(
     if let Some(range) = context.fit_range {
         shade_outside(ui, &response.transform, range);
     }
+    shade_excluded(ui, &response.transform, context.excluded);
+    if context.exclude_mode {
+        outcome.exclusion = exclusion_interaction(ui, &response, context.excluded);
+    }
     let bars = crystal_bars(context, &response.transform, &mut outcome.skipped);
     draw_bars(ui, &response.transform, &bars, settings);
     line_interaction(ui, &response, context, &bars, &mut outcome);
@@ -519,6 +547,113 @@ pub fn show_plot(
     }
     outcome
 }
+
+/// Excluded regions: a veil tinted with the warning colour, and their limits.
+fn shade_excluded(ui: &egui::Ui, transform: &PlotTransform, regions: &[(f64, f64)]) {
+    let frame = *transform.frame();
+    let painter = ui.painter().with_clip_rect(frame);
+    let panel = ui.visuals().panel_fill;
+    // Lighter than outside the range: what is excluded stays readable.
+    let veil = Color32::from_rgba_unmultiplied(panel.r(), panel.g(), panel.b(), EXCLUDED_VEIL);
+    let tint = ui.visuals().warn_fg_color.gamma_multiply(EXCLUDED_TINT);
+    let limit = egui::Stroke::new(1.0, ui.visuals().warn_fg_color.gamma_multiply(0.6));
+    for &(low, high) in regions {
+        let (a, b) = (
+            transform.position_from_point_x(low),
+            transform.position_from_point_x(high),
+        );
+        let (left, right) = (a.min(b), a.max(b));
+        if right < frame.left() || left > frame.right() {
+            continue;
+        }
+        let rect = egui::Rect::from_x_y_ranges(left..=right, frame.y_range());
+        painter.rect_filled(rect, 0.0, veil);
+        painter.rect_filled(rect, 0.0, tint);
+        for x in [left, right] {
+            painter.vline(x, frame.y_range(), limit);
+        }
+    }
+}
+
+/// Drag to draw an excluded region, click to remove one; a dashed preview while dragging.
+fn exclusion_interaction(
+    ui: &egui::Ui,
+    response: &egui_plot::PlotResponse<(Option<egui_plot::PlotPoint>, bool)>,
+    regions: &[(f64, f64)],
+) -> Option<ExclusionEvent> {
+    let transform = &response.transform;
+    let frame = *transform.frame();
+    let plot = &response.response;
+    let start_id = plot.id.with("exclusion_start");
+    let pointer = ui.input(|i| i.pointer.hover_pos());
+    let to_x = |p: egui::Pos2| transform.value_from_position(p).x;
+    let mut event = None;
+    if plot.drag_started_by(egui::PointerButton::Primary) {
+        if let Some(origin) = ui.input(|i| i.pointer.press_origin()) {
+            ui.ctx().data_mut(|d| d.insert_temp(start_id, origin.x));
+        }
+    } else if plot.drag_stopped_by(egui::PointerButton::Primary) {
+        let start: Option<f32> = ui.ctx().data_mut(|d| d.remove_temp(start_id));
+        if let (Some(start), Some(end)) = (start, pointer.or(plot.interact_pointer_pos()))
+            && (end.x - start).abs() >= MIN_REGION_WIDTH
+        {
+            event = Some(ExclusionEvent::Add(
+                to_x(egui::pos2(start, frame.center().y)),
+                to_x(end),
+            ));
+        }
+    } else if plot.clicked_by(egui::PointerButton::Primary)
+        && let Some(p) = pointer
+    {
+        event = Some(ExclusionEvent::Remove(to_x(p)));
+    }
+    // Preview of the region being drawn.
+    if plot.dragged_by(egui::PointerButton::Primary)
+        && let (Some(start), Some(p)) = (ui.ctx().data(|d| d.get_temp::<f32>(start_id)), pointer)
+    {
+        let rect = egui::Rect::from_x_y_ranges(start.min(p.x)..=start.max(p.x), frame.y_range());
+        ui.painter().with_clip_rect(frame).rect_filled(
+            rect,
+            0.0,
+            ui.visuals().warn_fg_color.gamma_multiply(EXCLUDED_TINT),
+        );
+    }
+    // A region under the pointer would be removed by a click.
+    let hovered = pointer
+        .filter(|p| frame.contains(*p) && !plot.dragged())
+        .map(to_x)
+        .and_then(|x| {
+            regions
+                .iter()
+                .find(|&&(low, high)| (low.min(high)..=low.max(high)).contains(&x))
+        });
+    if let Some(&(low, high)) = hovered {
+        let (a, b) = (
+            transform.position_from_point_x(low),
+            transform.position_from_point_x(high),
+        );
+        let rect = egui::Rect::from_x_y_ranges(a.min(b)..=a.max(b), frame.y_range());
+        ui.painter().with_clip_rect(frame).rect_stroke(
+            rect,
+            0.0,
+            egui::Stroke::new(2.0, ui.visuals().warn_fg_color),
+            egui::StrokeKind::Inside,
+        );
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    } else if pointer.is_some_and(|p| frame.contains(p)) {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+    }
+    event
+}
+
+/// Opacity of the warning-colour tint over excluded regions.
+const EXCLUDED_TINT: f32 = 0.07;
+
+/// Opacity (0–255) of the veil over excluded regions.
+const EXCLUDED_VEIL: u8 = 120;
+
+/// Narrowest region drawn by a drag (points): below, the gesture is a click.
+const MIN_REGION_WIDTH: f32 = 4.0;
 
 /// Opacity (0–255) of the veil over the plot outside a fit range.
 const OUTSIDE_VEIL: u8 = 190;
