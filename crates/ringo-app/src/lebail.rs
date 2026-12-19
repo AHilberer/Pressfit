@@ -809,8 +809,10 @@ fn phase_table(
                 "FWHM of the phase's lines over the fit range, from its Caglioti widths. The \
                  width parameters are in the tooltip of each value and in Copy",
             );
-            ui.strong("η")
-                .on_hover_text("Mean Lorentzian fraction of the phase's lines");
+            ui.strong("η").on_hover_text(
+                "Shape of the peaks: 0 = Gaussian, 1 = Lorentzian (pseudo-Voigt mixing η). \
+                     Mean over the phase's lines in the fit range",
+            );
             ui.label("");
             ui.end_row();
             for (index, phase) in phases.iter().enumerate() {
