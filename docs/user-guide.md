@@ -55,7 +55,7 @@ changed: no background subtraction, smoothing or resampling.
 ### Profiles panel
 
 The selected profile is the one that is fitted. The tick box next to each profile shows or hides
-it; the box in the header acts on all of them. Right-click a profile to remove it.
+it; the box in the header acts on all of them. Click the colour bar to pick another colour. Right-click a profile to remove it.
 
 The toolbar sets the **axis** (2θ, d or q), the **log intensity** scale and the vertical
 **offset** between successive profiles.
@@ -77,7 +77,7 @@ The toolbar sets the **axis** (2θ, d or q), the **log intensity** scale and the
 Click a crystal to make it **active**: its lines are drawn thicker, and it is the one that is
 moved and fitted. ↑/↓ change the active crystal. Double-click opens the **structure editor**:
 name, formula, space group (number or symbol, or **Browse…** among the 230 groups and their
-settings), cell and atoms. Right-click a crystal to export it as CIF or remove it.
+settings), cell and atoms. Click the colour bar to pick another colour. Right-click a crystal to export it as CIF or remove it.
 
 ### Calculated intensities
 

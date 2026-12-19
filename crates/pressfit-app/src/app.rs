@@ -2116,9 +2116,7 @@ impl PressfitApp {
                     ui.horizontal(|ui| {
                         ui.checkbox(&mut entry.visible, "")
                             .on_hover_text("Show on the plot");
-                        let (rect, _) =
-                            ui.allocate_exact_size(egui::vec2(14.0, 4.0), egui::Sense::hover());
-                        ui.painter().rect_filled(rect, 1.0, entry.color);
+                        color_swatch(ui, &mut entry.color, egui::vec2(14.0, 4.0), &PALETTE);
                         let selected = self.selected == Some(i);
                         let response = ui
                             .selectable_label(selected, entry.profile.name())
@@ -2187,9 +2185,12 @@ impl PressfitApp {
                     ui.horizontal(|ui| {
                         ui.checkbox(&mut session.visible, "")
                             .on_hover_text("Show the lines on the plot");
-                        let (rect, _) =
-                            ui.allocate_exact_size(egui::vec2(4.0, 14.0), egui::Sense::hover());
-                        ui.painter().rect_filled(rect, 1.0, session.color);
+                        color_swatch(
+                            ui,
+                            &mut session.color,
+                            egui::vec2(4.0, 14.0),
+                            &CRYSTAL_PALETTE,
+                        );
                         let active = self.active_crystal == Some(i);
                         let text = format!(
                             "{}   {}",
@@ -2581,6 +2582,75 @@ fn file_name(path: &Path) -> String {
 
 /// Vertical gap between the rows of the profile and crystal lists (points).
 const LIST_ROW_SPACING: f32 = 0.0;
+
+/// Colour indicator of a list row, drawn as a `bar` of the given size. A click opens a popup
+/// to change the colour: the `presets` of the palette, then a full picker.
+fn color_swatch(
+    ui: &mut egui::Ui,
+    color: &mut egui::Color32,
+    bar: egui::Vec2,
+    presets: &[egui::Color32],
+) -> egui::Response {
+    // The clickable area is a square around the bar, so that a thin bar is easy to hit.
+    let side = bar.x.max(bar.y);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click());
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::ColorWell, true, "Change colour"));
+    let popup_id = response.id.with("color_popup");
+    let open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+    if response.hovered() || open {
+        ui.painter().rect_stroke(
+            rect.expand(1.0),
+            2.0,
+            ui.visuals().widgets.hovered.fg_stroke,
+            egui::StrokeKind::Inside,
+        );
+    }
+    ui.painter().rect_filled(
+        egui::Rect::from_center_size(rect.center(), bar),
+        1.0,
+        *color,
+    );
+    let response = response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("Click: change the colour");
+    egui::Popup::menu(&response)
+        .id(popup_id)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for (n, &preset) in presets.iter().enumerate() {
+                    let (rect, preset_response) =
+                        ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
+                    preset_response.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::Role::ColorWell,
+                            true,
+                            format!("Preset colour {}", n + 1),
+                        )
+                    });
+                    let stroke = if preset == *color {
+                        ui.visuals().widgets.active.fg_stroke
+                    } else if preset_response.hovered() {
+                        ui.visuals().widgets.hovered.fg_stroke
+                    } else {
+                        egui::Stroke::NONE
+                    };
+                    ui.painter().rect_filled(rect, 3.0, preset);
+                    ui.painter()
+                        .rect_stroke(rect, 3.0, stroke, egui::StrokeKind::Outside);
+                    if preset_response.clicked() {
+                        *color = preset;
+                    }
+                }
+            });
+            ui.separator();
+            ui.spacing_mut().slider_width = 200.0;
+            egui::color_picker::color_picker_color32(ui, color, egui::color_picker::Alpha::Opaque);
+        });
+    response
+}
 
 /// `name` with every character other than letters, digits and '-' replaced by '_'.
 fn file_stem(name: &str) -> String {
@@ -2979,6 +3049,58 @@ mod tests {
         let app = harness.state();
         assert_eq!(app.fit_session.as_ref().unwrap().profile, 0);
         assert_eq!(app.history.undo_steps(), steps);
+    }
+
+    /// Clicking the colour indicator of a profile and of a crystal opens a popup; a preset
+    /// changes the colour, and each change is one undo step.
+    #[test]
+    fn changing_colours_from_the_lists() {
+        use egui_kittest::kittest::Queryable;
+        let mut app = PressfitApp::new(&egui::Context::default());
+        app.load_files(&[corpus("gold_dioptas.xy")]);
+        add_from_library(&mut app, "Au");
+        assert_ne!(app.profiles[0].color, PALETTE[3]);
+        assert_ne!(app.crystals[0].color, CRYSTAL_PALETTE[5]);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size([1280.0, 800.0])
+            .build_ui_state(
+                |ui, app: &mut PressfitApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
+                    app.show(ui);
+                },
+                app,
+            );
+        harness.run();
+        let steps = harness.state().history.undo_steps();
+
+        // The profile list comes first.
+        harness
+            .get_all_by_label("Change colour")
+            .next()
+            .unwrap()
+            .click();
+        harness.run();
+        harness.get_by_label("Preset colour 4").click();
+        harness.run();
+        assert_eq!(harness.state().profiles[0].color, PALETTE[3]);
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+
+        harness
+            .get_all_by_label("Change colour")
+            .nth(1)
+            .unwrap()
+            .click();
+        harness.run();
+        harness.get_by_label("Preset colour 6").click();
+        harness.run();
+        assert_eq!(harness.state().crystals[0].color, CRYSTAL_PALETTE[5]);
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+
+        let app = harness.state();
+        assert_eq!(app.history.undo_steps(), steps + 2);
     }
 
     /// The real gesture: hover a line of the active crystal, drag it with the left button. The
