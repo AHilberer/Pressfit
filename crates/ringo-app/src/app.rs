@@ -1567,32 +1567,35 @@ impl RingoApp {
     }
 
     fn fit_area(&mut self, ui: &mut egui::Ui) {
-        // Close button in the top-right corner of the panel, outside the layout (it takes no
-        // room from the settings row).
-        let corner = ui.max_rect().right_top();
-        let close =
-            egui::Rect::from_min_size(corner + egui::vec2(-20.0, -2.0), egui::vec2(20.0, 20.0));
-        let response = ui
-            .interact(
-                close,
-                ui.scope_id().with("close_fit_panel"),
-                egui::Sense::click(),
-            )
-            .on_hover_text("Close the fit panel (View ▸ Fit panel or Fit peaks reopens it)");
-        let visuals = ui.style().interact(&response);
-        if response.hovered() {
-            ui.painter().rect_filled(close, 3.0, visuals.bg_fill);
-        }
-        ui.painter().text(
-            close.center(),
-            egui::Align2::CENTER_CENTER,
-            "×",
-            egui::FontId::proportional(16.0),
-            visuals.fg_stroke.color,
-        );
-        if response.clicked() {
-            self.show_fit_panel = false;
-        }
+        // Title row with the close button at its right end. The button used to be drawn over
+        // the corner of the panel, where the settings row could cover it on a small screen.
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Fit").strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let (close, response) =
+                    ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
+                let response = response.on_hover_text(
+                    "Close the fit panel (View ▸ Fit panel or Fit peaks reopens it)",
+                );
+                response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Button, true, "Close the fit panel")
+                });
+                let visuals = ui.style().interact(&response);
+                if response.hovered() {
+                    ui.painter().rect_filled(close, 3.0, visuals.bg_fill);
+                }
+                ui.painter().text(
+                    close.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "×",
+                    egui::FontId::proportional(16.0),
+                    visuals.fg_stroke.color,
+                );
+                if response.clicked() {
+                    self.show_fit_panel = false;
+                }
+            });
+        });
         let blocker = self.fit_blocker();
         let axis = self
             .selected_profile()
@@ -3105,6 +3108,39 @@ mod tests {
 
         let app = harness.state();
         assert_eq!(app.history.undo_steps(), steps + 2);
+    }
+
+    /// On a small screen the settings row of the fit panel used to run under its close button,
+    /// which then could not be clicked.
+    #[test]
+    fn fit_panel_closes_on_a_small_screen() {
+        use egui_kittest::kittest::Queryable;
+        // Widths where the row used to end under the button (it wraps at different places).
+        let mut stuck = Vec::new();
+        for width in [810, 990, 1150, 1250, 1430, 1530] {
+            let mut app = RingoApp::new(&egui::Context::default());
+            app.load_files(&[corpus("gold_dioptas.xy")]);
+            add_from_library(&mut app, "Au");
+            app.show_fit_panel = true;
+            app.fit_settings.use_initial_fwhm = true;
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size([width as f32, 700.0])
+                .build_ui_state(
+                    |ui, app: &mut RingoApp| {
+                        ui.ctx()
+                            .set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
+                        app.show(ui);
+                    },
+                    app,
+                );
+            harness.run();
+            harness.get_by_label("Close the fit panel").click();
+            harness.run();
+            if harness.state().show_fit_panel {
+                stuck.push(width);
+            }
+        }
+        assert!(stuck.is_empty(), "close button hidden at widths {stuck:?}");
     }
 
     /// The real gesture: hover a line of the active crystal, drag it with the left button. The
