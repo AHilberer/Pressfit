@@ -4,8 +4,8 @@ mod model;
 mod refine;
 
 pub use model::{
-    DEFAULT_PEAK_WINDOW, LeBailModel, LeBailParameter, LeBailPhase, LeBailReflection, PeakWidth,
-    WidthParameter,
+    DEFAULT_MAX_FWHM, DEFAULT_PEAK_WINDOW, LeBailModel, LeBailParameter, LeBailPhase,
+    LeBailReflection, PeakWidth, WidthParameter,
 };
 pub use refine::{
     LeBailData, LeBailOutcome, LeBailProgress, LeBailSettings, LeBailStage, LeBailStatistics,

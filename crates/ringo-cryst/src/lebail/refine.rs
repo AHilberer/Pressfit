@@ -954,4 +954,70 @@ mod tests {
         assert!((found - 3.976715).abs() < 0.002, "a = {found} ± {error}");
         assert!(outcome.statistics.rwp < 0.3, "{:?}", outcome.statistics);
     }
+
+    /// Scan 15 of a synthetic compression of gold and tungsten in neon (about 24.5 GPa, from a
+    /// series of a course notebook refined with `rietx`): gold, tungsten and solid neon, whose
+    /// lines are weak (only 111 at 11.13° stands out, hence a ≈ 3.337 Å). Gold and tungsten
+    /// come out the same with or without neon in the model (an unmodelled weak phase does not
+    /// pull them); neon is near its 111 line.
+    #[test]
+    fn gold_tungsten_and_neon() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/data/xy/au_w_neon_scan_015.xy"
+        );
+        let profile = ringo_io::read_xy(path).unwrap();
+        let wavelength = profile.wavelength().unwrap();
+        let (low, high) = (5.0, 31.5);
+        let data = LeBailData::new(
+            profile.x(),
+            profile.y(),
+            profile.sigma(),
+            LeBailWeighting::Statistical,
+            |x| (low..=high).contains(&x),
+        )
+        .unwrap();
+        // Cells as after setting them by hand; neon from its equation of state at 24.5 GPa.
+        let fit = |phases: &[(&str, f64)]| {
+            let mut model = LeBailModel::new(
+                wavelength,
+                ChebyshevBackground::flat(low, high, 6, 0.0).unwrap(),
+            );
+            for &(symbol, a) in phases {
+                let group = SpaceGroup::from_symbol(symbol).unwrap();
+                let mut phase = LeBailPhase::new(
+                    *group.constraints(),
+                    &UnitCell::cubic(a).unwrap(),
+                    PeakWidth::constant(0.05, 0.5),
+                )
+                .unwrap();
+                phase
+                    .generate_reflections(
+                        &ReflectionGenerator::new(&group).unwrap(),
+                        ReflectionRange::TwoTheta {
+                            min: low - 1.0,
+                            max: high + 1.0,
+                            wavelength,
+                        },
+                    )
+                    .unwrap();
+                model.phases.push(phase);
+            }
+            estimate_background(&mut model, &data);
+            let outcome = refine(&model, &data);
+            let cells: Vec<f64> = outcome.model.phases.iter().map(|p| p.cell().a()).collect();
+            eprintln!("a = {cells:?}, {:?}", outcome.statistics);
+            (cells, outcome.statistics)
+        };
+        let (three, statistics) = fit(&[("Fm-3m", 3.937), ("Im-3m", 3.092), ("Fm-3m", 3.33)]);
+        assert!((three[0] - 3.9353).abs() < 3e-4, "Au {}", three[0]);
+        assert!((three[1] - 3.0912).abs() < 3e-4, "W {}", three[1]);
+        assert!((three[2] - 3.337).abs() < 0.03, "Ne {}", three[2]);
+        assert!(
+            statistics.rwp < 0.05 && statistics.reduced_chi2 < 1.5,
+            "{statistics:?}"
+        );
+        let (two, _) = fit(&[("Fm-3m", 3.937), ("Im-3m", 3.092)]);
+        assert!((two[0] - three[0]).abs() < 1e-4 && (two[1] - three[1]).abs() < 1e-4);
+    }
 }

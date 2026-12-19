@@ -7,8 +7,8 @@
 //! - the axis unit from the column-name line (`#2th_deg I`, `# 2th_deg<TAB>I`, `#d_A`, `#q_A^-1`,
 //!   `#q_nm^-1`, `#2th_rad`, `#d_nm`), converted to degrees, Å or Å⁻¹;
 //! - the wavelength from Dioptas (`# wavelength_m: …`), from the PONI block pyFAI writes as JSON
-//!   (`"wavelength": …`) or from a generic `Wavelength: <value> [m|nm|Å]` line. Values in metres
-//!   are converted to Å.
+//!   (`"wavelength": …`) or from a generic `Wavelength: <value> [m|nm|Å]` or
+//!   `lambda = <value> [m|nm|A]` line. Values in metres are converted to Å.
 //!
 //! Rows with a NaN or infinite position or intensity are skipped and counted. No other change is
 //! made to the data.
@@ -139,7 +139,10 @@ pub fn parse_xy(text: &str) -> Result<XyData, XyError> {
                 continue;
             }
             if let Some((key, value)) = key_value(comment) {
-                if data.wavelength.is_none() && key.to_ascii_lowercase().contains("wavelength") {
+                let lowered = key.to_ascii_lowercase();
+                if data.wavelength.is_none()
+                    && (lowered.contains("wavelength") || lowered == "lambda")
+                {
                     data.wavelength = wavelength_in_angstrom(&key, &value);
                 }
                 data.metadata.push((key, value));
@@ -215,9 +218,12 @@ fn axis_unit(token: &str) -> Result<Option<(Axis, f64)>, XyError> {
     Ok(Some(unit))
 }
 
-/// Splits `key: value` (also JSON-like `"key": value,`) into trimmed, unquoted parts.
+/// Splits `key: value` (also JSON-like `"key": value,`, or `key = value`) into trimmed,
+/// unquoted parts.
 fn key_value(comment: &str) -> Option<(String, String)> {
-    let (key, value) = comment.split_once(':')?;
+    let (key, value) = comment
+        .split_once(':')
+        .or_else(|| comment.split_once('='))?;
     let clean = |s: &str| {
         s.trim()
             .trim_end_matches(',')
@@ -333,6 +339,9 @@ mod tests {
 
         let d = parse_xy("#2th_rad I\n0.1 1\n0.2 2\n").unwrap();
         assert_relative_eq!(d.x[1], 0.2f64.to_degrees());
+        let lambda = parse_xy("# lambda = 0.3738 A\n# 2th_deg  I\n5 1\n6 2\n").unwrap();
+        assert_relative_eq!(lambda.wavelength.unwrap(), 0.3738);
+        assert_eq!(lambda.axis, Some(Axis::TwoTheta));
         let d = parse_xy("# wavelength_nm: 0.05\n#d_nm I\n0.3 1\n0.4 2\n").unwrap();
         assert_relative_eq!(d.wavelength.unwrap(), 0.5);
         assert_relative_eq!(d.x[0], 3.0);

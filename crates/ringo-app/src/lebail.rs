@@ -33,6 +33,8 @@ pub struct LeBailUiSettings {
     pub initial_fwhm: f64,
     pub refine_cells: bool,
     pub refine_widths: bool,
+    /// One set of widths for every phase (instrumental widths).
+    pub shared_widths: bool,
 }
 
 impl Default for LeBailUiSettings {
@@ -43,6 +45,7 @@ impl Default for LeBailUiSettings {
             initial_fwhm: 0.05,
             refine_cells: true,
             refine_widths: true,
+            shared_widths: false,
         }
     }
 }
@@ -115,11 +118,12 @@ impl LeBailSession {
                 ));
             }
             text.push_str(&format!("V\t{}\n", phase.cell().volume()));
+            let width = outcome.model.width(index).unwrap_or(&phase.width);
             for parameter in WidthParameter::ALL {
                 text.push_str(&format!(
                     "{}\t{}\n",
                     parameter.label(),
-                    phase.width.get(parameter)
+                    width.get(parameter)
                 ));
             }
         }
@@ -178,6 +182,7 @@ fn refine(
     let background = ChebyshevBackground::flat(low, high, settings.background_terms, 0.0)
         .ok_or("The profile covers no 2θ range")?;
     let mut model = LeBailModel::new(wavelength, background);
+    model.shared_widths = settings.shared_widths;
     for phase in &input.phases {
         let crystal = &phase.crystal_data;
         let mut model_phase =
@@ -367,8 +372,18 @@ pub fn le_bail_panel(
             } else if refine.clicked() {
                 action = Some(LeBailAction::Refine);
             }
+            if state.phases.is_empty() {
+                ui.weak("Phases: none. Tick the crystals to include in the list.");
+            } else {
+                ui.weak(format!(
+                    "Phases (the visible crystals): {}",
+                    state.phases.join(", ")
+                ));
+            }
         }
-        ui.separator();
+    });
+    // Options on their own row, below the button and the status.
+    ui.horizontal_wrapped(|ui| {
         ui.add_enabled_ui(!state.running, |ui| {
             let label = ui.label("Background terms").id;
             ui.add(egui::DragValue::new(&mut settings.background_terms).range(1..=20))
@@ -401,24 +416,22 @@ pub fn le_bail_panel(
             .labelled_by(label)
             .on_hover_text("Width of every peak at the start, in 2θ");
             ui.separator();
-            ui.label("Free:");
-            ui.checkbox(&mut settings.refine_cells, "cells")
-                .on_hover_text("Refine the cells (otherwise they stay as set by hand)");
-            ui.checkbox(&mut settings.refine_widths, "widths")
-                .on_hover_text(
-                    "Refine U, V, W and η (otherwise every peak keeps the initial FWHM)",
-                );
+            // Kept together when the row wraps.
+            ui.horizontal(|ui| {
+                ui.label("Free:");
+                ui.checkbox(&mut settings.refine_cells, "cells")
+                    .on_hover_text("Refine the cells (otherwise they stay as set by hand)");
+                ui.checkbox(&mut settings.refine_widths, "widths")
+                    .on_hover_text(
+                        "Refine U, V, W and η (otherwise every peak keeps the initial FWHM)",
+                    );
+                ui.checkbox(&mut settings.shared_widths, "Shared widths")
+                    .on_hover_text(
+                        "One set of U, V, W, η for every phase (instrumental widths). Steadier with \
+                     several strong phases; a weak phase may need its own widths",
+                    );
+            });
         });
-    });
-    ui.horizontal_wrapped(|ui| {
-        if state.phases.is_empty() {
-            ui.weak("Phases: none. Tick the crystals to include in the list.");
-        } else {
-            ui.weak(format!(
-                "Phases (the visible crystals): {}",
-                state.phases.join(", ")
-            ));
-        }
     });
     ui.separator();
     let Some(session) = session else {
@@ -513,7 +526,7 @@ fn phase_grid(ui: &mut egui::Ui, index: usize, phase: &LeBailPhase, outcome: &Le
             ui.label(format!("{:.4}", phase.cell().volume()));
             ui.end_row();
         });
-    let w = &phase.width;
+    let w = outcome.model.width(index).unwrap_or(&phase.width);
     ui.weak(format!(
         "U, V, W = {:.3e}, {:.3e}, {:.3e}; η₀, η₁ = {:.3}, {:.2e}",
         w.u, w.v, w.w, w.eta0, w.eta1

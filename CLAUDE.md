@@ -67,7 +67,9 @@ cargo run -p ringo-app
 RINGO_PREVIEW_DIR=<dossier> cargo test -p ringo-app -- --ignored render_preview
 ```
 
-Les trois premières doivent passer avant chaque commit. La CI (GitHub Actions) refait les mêmes
+Les trois premières doivent passer avant chaque commit. Les tests sont compilés optimisés
+(`[profile.test] opt-level = 2` dans le `Cargo.toml` racine) : calculs numériques beaucoup plus
+rapides, compilation un peu plus longue. La CI (GitHub Actions) refait les mêmes
 vérifications **sous Linux seulement** à chaque push sur `main` qui touche le code (les `.md` seuls
 ne la déclenchent pas). Windows est lent (~11 min, minutes comptées double) : il ne tourne qu'à la
 demande (`gh workflow run ci.yml`) et sur les tags de version `v*`. Le lancer avant une diffusion

@@ -33,6 +33,12 @@ use crate::reflections::{ReflectionGenerator, ReflectionRange};
 /// Default half-width of the window over which a peak is computed, in FWHM.
 pub const DEFAULT_PEAK_WINDOW: f64 = 20.0;
 
+/// Default largest FWHM a peak may take (degrees 2θ). Without a limit, the peaks of a phase can
+/// widen into a broad hump that takes up the background and the lines of unmodelled phases,
+/// and its cell is then no longer determined. Synchrotron lines, even at high pressure, stay well
+/// below.
+pub const DEFAULT_MAX_FWHM: f64 = 1.0;
+
 /// Degrees per radian.
 const DEGREES: f64 = 180.0 / PI;
 
@@ -278,6 +284,12 @@ pub struct LeBailModel {
     /// Half-width of the window over which each peak is computed, in FWHM
     /// ([`DEFAULT_PEAK_WINDOW`]).
     pub peak_window: f64,
+    /// Every phase takes the widths of the first one (instrumental widths, as in most Le Bail
+    /// programs); the widths of the other phases are then ignored and not parameters.
+    pub shared_widths: bool,
+    /// Largest FWHM (degrees 2θ) a peak may take; beyond it the profile is NaN, like where the
+    /// width is not defined ([`DEFAULT_MAX_FWHM`]).
+    pub max_fwhm: f64,
 }
 
 /// Position and shape of one peak at the current parameters, with the derivatives that the
@@ -308,11 +320,26 @@ impl LeBailModel {
             background,
             phases: Vec::new(),
             peak_window: DEFAULT_PEAK_WINDOW,
+            shared_widths: false,
+            max_fwhm: DEFAULT_MAX_FWHM,
         }
     }
 
+    /// Widths that the peaks of a phase use: its own, or those of the first phase when they are
+    /// shared.
+    #[must_use]
+    pub fn width(&self, phase: usize) -> Option<&PeakWidth> {
+        let source = if self.shared_widths { 0 } else { phase };
+        (phase < self.phases.len()).then(|| &self.phases[source].width)
+    }
+
+    /// Whether the widths of `phase` are parameters (not when they follow the first phase).
+    const fn has_own_widths(&self, phase: usize) -> bool {
+        !self.shared_widths || phase == 0
+    }
+
     /// Every refinable parameter: background terms, then for each phase its free cell
-    /// parameters and its width parameters.
+    /// parameters and its width parameters (the first phase only, when they are shared).
     #[must_use]
     pub fn parameters(&self) -> Vec<LeBailParameter> {
         let mut parameters: Vec<_> = (0..self.background.term_count())
@@ -326,11 +353,13 @@ impl LeBailModel {
                     .into_iter()
                     .map(|parameter| LeBailParameter::Cell { phase, parameter }),
             );
-            parameters.extend(
-                WidthParameter::ALL
-                    .into_iter()
-                    .map(|parameter| LeBailParameter::Width { phase, parameter }),
-            );
+            if self.has_own_widths(phase) {
+                parameters.extend(
+                    WidthParameter::ALL
+                        .into_iter()
+                        .map(|parameter| LeBailParameter::Width { phase, parameter }),
+                );
+            }
         }
         parameters
     }
@@ -363,12 +392,17 @@ impl LeBailModel {
             LeBailParameter::Width {
                 phase,
                 parameter: width_parameter,
-            } => Ok(self
-                .phases
-                .get(phase)
-                .ok_or_else(missing)?
-                .width
-                .get(width_parameter)),
+            } => {
+                if !self.has_own_widths(phase) {
+                    return Err(missing());
+                }
+                Ok(self
+                    .phases
+                    .get(phase)
+                    .ok_or_else(missing)?
+                    .width
+                    .get(width_parameter))
+            }
         }
     }
 
@@ -404,6 +438,9 @@ impl LeBailModel {
                 phase,
                 parameter: width_parameter,
             } => {
+                if !self.has_own_widths(phase) {
+                    return Err(missing());
+                }
                 self.phases
                     .get_mut(phase)
                     .ok_or_else(missing)?
@@ -415,8 +452,8 @@ impl LeBailModel {
     }
 
     /// Calculated profile at the points `two_theta` (degrees, increasing) into `out`. Where a
-    /// width is not defined (H² ≤ 0 at some reflection) the whole profile is NaN, so that a fit
-    /// rejects the step.
+    /// width is not defined (H² ≤ 0 at some reflection) or above [`Self::max_fwhm`], the whole
+    /// profile is NaN, so that a fit rejects the step.
     pub fn calculate(&self, two_theta: &[f64], out: &mut [f64]) {
         self.evaluate(two_theta, out, &[], None);
     }
@@ -452,7 +489,10 @@ impl LeBailModel {
         let Some(family) = model.reflections.get(reflection) else {
             return;
         };
-        match self.geometry(model, family.hkl) {
+        let Some(width) = self.width(phase) else {
+            return;
+        };
+        match self.geometry(model, width, family.hkl) {
             Ok(Some(geometry)) => {
                 let peak = pseudo_voigt(&geometry, family.intensity);
                 for i in self.window(&geometry, two_theta) {
@@ -503,7 +543,10 @@ impl LeBailModel {
         let mut updates = Vec::new();
         for (phase_index, phase) in self.phases.iter().enumerate() {
             for (reflection_index, family) in phase.reflections.iter().enumerate() {
-                let Ok(Some(geometry)) = self.geometry(phase, family.hkl) else {
+                let Some(width) = self.width(phase_index) else {
+                    continue;
+                };
+                let Ok(Some(geometry)) = self.geometry(phase, width, family.hkl) else {
                     continue;
                 };
                 let peak = pseudo_voigt(&geometry, 1.0);
@@ -540,10 +583,11 @@ impl LeBailModel {
     }
 
     /// Position and width of a reflection: `Ok(None)` if it is out of reach (d < λ/2),
-    /// `Err(())` if its width is not defined.
+    /// `Err(())` if its width is not defined or above the largest allowed.
     pub(super) fn geometry(
         &self,
         phase: &LeBailPhase,
+        width: &PeakWidth,
         hkl: Hkl,
     ) -> Result<Option<PeakGeometry>, ()> {
         let Ok((d, d_derivatives)) = phase.cell.d_spacing_and_derivatives(hkl) else {
@@ -556,8 +600,10 @@ impl LeBailModel {
         let theta = sine.asin();
         let tangent = theta.tan();
         let position = 2.0 * theta * DEGREES;
-        let width = &phase.width;
-        let fwhm = width.fwhm(position).ok_or(())?;
+        let fwhm = width
+            .fwhm(position)
+            .filter(|&fwhm| fwhm <= self.max_fwhm)
+            .ok_or(())?;
         // dθ/dd = −tan θ / d (radians); 2θ in degrees.
         let position_per_d = -2.0 * tangent / d * DEGREES;
         // dH/dθ = (2U tan θ + V) sec²θ / (2H), and dθ/d(2θ) = 1/2 rad per degree.
@@ -614,14 +660,16 @@ impl LeBailModel {
                     parameter: source,
                 })
             });
+            let width_phase = if self.shared_widths { 0 } else { phase_index };
             let width_columns: [Option<usize>; 5] = WidthParameter::ALL.map(|parameter| {
                 column(LeBailParameter::Width {
-                    phase: phase_index,
+                    phase: width_phase,
                     parameter,
                 })
             });
+            let width = &self.phases[width_phase].width;
             for family in &phase.reflections {
-                let geometry = match self.geometry(phase, family.hkl) {
+                let geometry = match self.geometry(phase, width, family.hkl) {
                     Ok(Some(geometry)) => geometry,
                     Ok(None) => continue,
                     Err(()) => {
@@ -638,9 +686,8 @@ impl LeBailModel {
                     };
                     // Gradient order of the pseudo-Voigt: position, area, FWHM, η.
                     let (per_position, per_fwhm, per_eta) = (gradient[0], gradient[2], gradient[3]);
-                    let per_two_theta = per_position
-                        + per_fwhm * geometry.fwhm_per_position
-                        + per_eta * phase.width.eta1;
+                    let per_two_theta =
+                        per_position + per_fwhm * geometry.fwhm_per_position + per_eta * width.eta1;
                     let per_d = per_two_theta * geometry.position_per_d;
                     for (k, column) in cell_columns.iter().enumerate() {
                         if let Some(j) = column {
@@ -830,6 +877,53 @@ mod tests {
         };
         model.set(w, 0.0016).unwrap();
         assert_relative_eq!(model.get(w).unwrap(), 0.0016);
+    }
+
+    #[test]
+    fn shared_widths_and_largest_fwhm() {
+        let mut model = LeBailModel::new(
+            LAMBDA,
+            ChebyshevBackground::flat(5.0, 30.0, 2, 10.0).unwrap(),
+        );
+        model.phases.push(gold(PeakWidth::constant(0.02, 0.5)));
+        model.phases.push(phase(
+            "P63/mmc",
+            UnitCell::hexagonal(2.761, 4.456).unwrap(),
+            PeakWidth::constant(0.05, 0.3),
+            (5.0, 30.0),
+        ));
+        let x = grid(5.0, 30.0, 0.01);
+        let mut own = vec![0.0; x.len()];
+        model.calculate(&x, &mut own);
+
+        // Shared: the second phase takes the widths of the first, which alone are parameters.
+        model.shared_widths = true;
+        let widths = model
+            .parameters()
+            .into_iter()
+            .filter(|p| matches!(p, LeBailParameter::Width { .. }))
+            .count();
+        assert_eq!(widths, 5);
+        let second = LeBailParameter::Width {
+            phase: 1,
+            parameter: WidthParameter::W,
+        };
+        assert!(model.get(second).is_err() && model.set(second, 1e-3).is_err());
+        assert_eq!(model.width(1), Some(&model.phases[0].width));
+        let mut shared = vec![0.0; x.len()];
+        model.calculate(&x, &mut shared);
+        let mut copied = model.clone();
+        copied.shared_widths = false;
+        copied.phases[1].width = copied.phases[0].width;
+        let mut expected = vec![0.0; x.len()];
+        copied.calculate(&x, &mut expected);
+        assert_eq!(shared, expected);
+        assert_ne!(shared, own);
+
+        // A peak wider than the limit makes the profile NaN, as an undefined width does.
+        model.max_fwhm = 0.015;
+        model.calculate(&x, &mut shared);
+        assert!(shared.iter().all(|v| v.is_nan()));
     }
 
     #[test]

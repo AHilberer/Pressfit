@@ -123,6 +123,27 @@ valeur Le Bail dépend alors de la pondération des raies (le profil pèse surto
 et larges, PDIndexer favorise les petits angles). Un modèle de largeurs anisotropes (Stephens) ou
 de déformation de réseau dépendant de hkl corrigerait cela ; hors de la 1.1.
 
+### Or, tungstène et néon : `au_w_neon_scan_015.xy` (T10.2)
+Diffractogramme **synthétique** fourni par l'utilisateur (15ᵉ d'une série de 30 : compression d'un
+grain d'or et d'un morceau de tungstène dans du néon jusqu'à ~50 GPa, issue d'un TP ; λ = 0.3738 Å,
+en-tête `# lambda = 0.3738 A`, 2θ de 0 à 31.7°). Le néon, solide à partir du 4ᵉ ou 5ᵉ
+diffractogramme, est très faible : seule sa raie 111 (11.133°) ressort, d'où a(Ne) ≈ 3.337 Å.
+Dans le TP, la série est affinée en Le Bail avec `rietx` (Au + W, néon non modélisé, largeurs
+U V W communes à l'instrument, plage 5–31.5°), la pression vient du volume de l'or (Vinet,
+V₀ = 67.850 Å³, K₀ = 167.0 GPa, K₀′ = 5.9) et l'équation d'état du W attendue est V₀ ≈ 31.68 Å³,
+K₀ ≈ 312 ± 17 GPa, K₀′ ≈ 3.5 ± 0.8 (Dewaele et al. 2004 : 31.724 Å³, 296 GPa, 4.30).
+
+Ringo sur le scan 15 (départ Au 3.937, W 3.092, Ne 3.33 Å ; FWHM 0.05° ; 6 termes de fond ;
+poids 1/y) : **a(Au) = 3.93527 ± 0.00011 Å, a(W) = 3.09122 ± 0.00012 Å, a(Ne) = 3.352 ± 0.009 Å,
+Rwp = 3.9 %, χ²ᵣ = 0.81** (P(Au) ≈ 24.5 GPa). Sans le néon : Au et W inchangés à 10⁻⁴ Å près,
+Rwp = 4.3 %. Avec des largeurs communes, Au et W identiques mais le néon s'accroche à une
+mauvaise position (3.231 Å) : une phase aussi faible a besoin de ses propres largeurs.
+
+Essai sur toute la série (non conservé dans le dépôt, trop long) : affinements séquentiels
+corrects jusqu'au 18ᵉ ; ensuite les largeurs d'une phase s'emballaient (FWHM de 5 à 10°, η = 1)
+et la phase devenait une bosse large qui absorbait le fond et le néon. D'où la FWHM maximale
+(1° par défaut) et l'option de largeurs communes.
+
 ### Encore à préciser (pour T7.2)
 - Paramètres exacts de Fratanduono21 pour Au dans PDIndexer (forme de l'EOS, V0 ou a0 utilisé) :
   à relever dans le manuel ou le code source de PDIndexer.
