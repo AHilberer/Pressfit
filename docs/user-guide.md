@@ -1,8 +1,9 @@
 # Ringo user guide
 
 Ringo fits the peaks of integrated synchrotron X-ray powder diffraction profiles, one line
-at a time, and refines the unit cell of a crystal from the fitted positions. It works on
-profiles that are already integrated (pyFAI, Dioptas) and never modifies them.
+at a time, and refines the unit cell of a crystal from the fitted positions. It can also fit
+the whole profile at once with several phases (Le Bail fit). It works on profiles that are
+already integrated (pyFAI, Dioptas) and never modifies them.
 
 Inside the application, **Help ▸ Ringo Help** (F1) gives the same information in short
 form, with the keyboard shortcuts of your platform.
@@ -12,6 +13,7 @@ form, with the keyboard shortcuts of your platform.
 - [Crystals](#crystals)
 - [Setting the cell by hand](#setting-the-cell-by-hand)
 - [Fitting peaks and refining the cell](#fitting-peaks-and-refining-the-cell)
+- [Le Bail fit](#le-bail-fit)
 - [Series](#series)
 - [Projects and undo](#projects-and-undo)
 - [Exported files](#exported-files)
@@ -29,6 +31,9 @@ form, with the keyboard shortcuts of your platform.
 5. Read the refined cell under the table; **Apply to crystal** makes it the crystal's cell.
 6. For a pressure series: set the cell on the first profile, then **Fit series**.
 7. Save everything: **File ▸ Save Project** (Ctrl+S).
+
+To fit the whole profile with several phases instead, switch to **Le Bail** at the right of the
+toolbar (see [Le Bail fit](#le-bail-fit)).
 
 ## Profiles
 
@@ -154,12 +159,64 @@ with their errors on the clipboard, as two tab-separated lines (names, then valu
 
 ## Le Bail fit
 
-The **Le Bail** switch at the right of the toolbar fits the whole profile at once: a Chebyshev
-background, then for each visible crystal its cell, its widths (Caglioti U, V, W) and one
-intensity per line. The results show the agreement indices on one line, then one row per phase:
-its free cell parameters, volume, the FWHM range and mean η of its lines over the fit range (the
-Caglioti parameters in the tooltip), and **Apply**, which sets the refined cell on the crystal.
-The full description comes with version 1.1.
+The **Peaks | Le Bail** switch at the right of the toolbar chooses what the bottom panel does.
+In Le Bail mode, the whole profile is fitted at once: a Chebyshev background, and for each
+phase its cell, its peak widths and one free intensity per line. No atomic structure is
+needed, and overlapping lines of several phases are fitted together. Peak fits and Le Bail
+results live side by side: each mode shows its own.
+
+### Running a fit
+
+1. Select the profile. It needs a wavelength.
+2. Tick the crystals to include in the **Crystals** list: the visible crystals are the phases.
+3. Set each cell by hand close to the peaks (see [Setting the cell by
+   hand](#setting-the-cell-by-hand)). The fit refines from there; it does not find a cell
+   that is far off (on a crowded profile, a cell 1 % off may already be too far).
+4. If needed, restrict the range and exclude regions (below).
+5. **Refine** (Ctrl+F). The fit frees the parameters in stages — background, cells, widths,
+   peak shapes, then everything — and moves to the next stage when Rwp stops improving. The
+   status line shows the stage, the cycle and Rwp; **Stop** keeps the result of the current
+   cycle.
+6. **Apply** on a phase's row sets its refined cell on the crystal (undoable).
+
+The calculated profile is drawn over the data, with the difference below it.
+
+### Settings
+
+| Row | Setting | Effect |
+|---|---|---|
+| Range | **2θ range** | Fit only a window: ticking takes the plot view; set the bounds by hand or with **From view**. The background is a polynomial over the window only, which follows it much better than over the whole profile |
+| Range | **Exclude regions** | While on, drag on the plot to leave a 2θ region out (diamond, gasket, unknown phase…); click a region to put it back; Esc or the button to finish. The regions are listed with a × each, and **Clear** removes them all |
+| Model | **Background** | Terms of the Chebyshev polynomial |
+| Model | **Initial FWHM** | Width of every peak at the start (2θ) |
+| Model | **Weights** | 1/y (counting statistics), 1/σ² when the file gives uncertainties, or uniform |
+| Free | **cells**, **widths** | What is refined; unticked, the cells stay as set by hand, or every peak keeps the initial FWHM |
+| Free | **shared by all phases** | One set of widths for every phase (instrumental widths); steadier with several strong phases, but a weak phase may need its own |
+
+The widths follow Caglioti, FWHM² = U tan²θ + V tanθ + W, and the shape is a pseudo-Voigt
+whose Lorentzian fraction is η = η₀ + η₁·2θ. No width goes above 1°. There is **no 2θ zero
+offset** and no sample displacement, as for the peak fits.
+
+Excluded regions only remove points. A line whose centre falls in one cannot be measured: its
+intensity is left at zero and the results list it under "Not fitted (excluded)".
+
+### Results
+
+The first line gives the agreement indices (rest the mouse on each for its formula):
+
+- **Rwp**, weighted profile R: the main index, lower is better;
+- **Rp**, the same without weights;
+- **Rexp**, the Rwp a perfect model would reach given the counting noise;
+- **χ²ᵣ** = (Rwp / Rexp)², about 1 when the model fits within the noise;
+- **k**, the correlation factor of the residuals (below);
+- the numbers of points (and excluded points) and of refined parameters.
+
+Then one row per phase: its free cell parameters, its volume, the range of FWHM and the mean η
+of its lines in the fit range (U, V, W, η₀, η₁ in the tooltip), and **Apply**. **Copy** puts
+everything on the clipboard, tab-separated, with σ and k·σ in separate columns.
+
+The settings, the excluded regions and the result are saved in the project and are part of the
+undo history.
 
 ### Reading the errors
 
@@ -206,7 +263,7 @@ refitting the selected profile updates the series.
 
 A project (`.ringo`) keeps the whole session: the profiles **with their data** (it opens even if
 the `.xy` files have moved), the crystals and their cells, the fit settings, the last fit and
-the series. Fits are stored as results: reopening shows the values that were saved, without
+the series, and the Le Bail settings and result. Fits are stored as results: reopening shows the values that were saved, without
 refitting.
 
 **File ▸ Save Project** (Ctrl+S), **Save Project As…** (Ctrl+Shift+S) and **Open Project…**
@@ -216,9 +273,9 @@ asks before closing or opening another project when work would be lost. A projec
 a newer version of Ringo is refused rather than read wrongly.
 
 **Edit ▸ Undo** (Ctrl+Z) and **Redo** (Ctrl+Shift+Z or Ctrl+Y) cover cells, crystals, ticked
-lines, fit settings, fits, series and loaded profiles. A drag, a run of arrow keys or a whole
-series is one step. The view (axis, zoom, offset) and the selection are not part of the
-history. Undo is unavailable while a fit or a series runs.
+lines, fit settings, fits, Le Bail settings and results, series and loaded profiles. A drag, a
+run of arrow keys, a whole series, an excluded region or a Le Bail refinement is one step. The view (axis, zoom, offset) and the selection are not part of the
+history. Undo is unavailable while a fit, a series or a Le Bail refinement runs.
 
 ## Exported files
 
@@ -241,7 +298,7 @@ On the plot:
 
 | Gesture | Effect |
 |---|---|
-| Left drag | Zoom on a rectangle |
+| Left drag | Zoom on a rectangle (Le Bail, while drawing excluded regions: exclude a region) |
 | Middle drag | Pan |
 | Wheel | Zoom around the pointer |
 | Right click | Zoom out by 2 |
@@ -258,7 +315,7 @@ The line under the plot gives the pointer position in 2θ, d and q.
 | Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y | Undo / redo |
 | Ctrl+L | Add a crystal from the library |
 | Ctrl+I | Import a CIF |
-| Ctrl+F | Fit peaks |
+| Ctrl+F | Fit peaks, or Refine in Le Bail mode |
 | Ctrl+Backspace | Remove the selected profile |
 | ← / → (Shift: ×10) | Move the lines of the active crystal |
 | ↑ / ↓ | Previous or next crystal |

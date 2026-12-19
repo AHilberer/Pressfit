@@ -313,7 +313,8 @@ positions se déduisent de la maille, seules les largeurs s'y ajouteraient). « 
 - [ ] **Après la 1.1 (idée)** : réajustement raie par raie à partir du modèle Le Bail (position
   observée, σ et a(hkl) par raie ; la dispersion entre raies donne une incertitude réaliste et
   montre les distorsions non hydrostatiques).
-- [ ] **T10.5 Diffusion** : aide intégrée, guide, README, CI Windows, puis version **1.1.0**.
+- [ ] **T10.5 Diffusion** : aide intégrée, guide, README (faits), CI Windows, puis version
+  **1.1.0**.
 
 Estimation : T10.1 + T10.2 ≈ 2 sessions, T10.3 ≈ 1 à 1,5, T10.4 + T10.5 ≈ 1.
 
@@ -443,3 +444,4 @@ Le Bail en 1.1 (décision 14), Rietveld hors périmètre.
 | 2026-12-19 | Builds de développement optimisés | L'utilisateur trouvait les fits plus lents qu'hier : même code de fit que la 1.0, mais `cargo run` compilait sans optimisation (fit + maille de l'or : 1,15 s en debug, 0,03 s optimisé, identique sur `main` et `le-bail`). `[profile.dev]` opt-level 1, dépendances opt-level 3 (accord de l'utilisateur) : compilation complète 134 s → 461 s, recompilations de 2 à 5 s inchangées. |
 | 2026-12-20 | Fenêtres : titres et séparateur des séries | Demandes de l'utilisateur. Barres de titre des fenêtres (Structure, Series, Crystal library, Help, Space Group Browser) moins épaisses : style « Heading » d'egui à 14 px au lieu de 18 (il dimensionne les barres de titre), marge verticale du cadre de titre 3 px (`window_title_frame`) ; les titres de panneaux et de pages gardent 18 px (`panel_heading`). Fenêtre Series : graphiques et tableau séparés par un séparateur déplaçable (panneau haut redimensionnable), pour agrandir les graphiques. |
 | 2026-12-20 | Correctif : séparateur des séries | Signalé par l'utilisateur : relâché, le séparateur revenait tout seul. Cause : le panneau garde d'une image à l'autre la taille de son contenu, et les graphiques étaient dessinés 8 px plus petits que lui, d'où un rétrécissement de 8 px par image. Le contenu remplit maintenant exactement le panneau. Test : le séparateur glissé reste en place sur les 10 images suivantes. |
+| 2026-12-20 | T10.5 Aide, guide, README | Aide intégrée : page « Le Bail fit » (principe, étapes, réglages, résultats, lecture des erreurs, pas de décalage de zéro), mention dans « Getting started », « Projects and undo » et les raccourcis (Ctrl+F, Échap). Guide : section « Le Bail fit » complète (lancer un ajustement, réglages, résultats, lecture des erreurs), sommaire, session type, projets et annulation, souris et clavier. README : le mode Le Bail dans la présentation. Reste de T10.5 : CI Windows, version 1.1.0, fusion dans `main` et tag (sur accord de l'utilisateur). |

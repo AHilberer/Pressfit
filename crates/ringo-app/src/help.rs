@@ -22,17 +22,19 @@ pub enum Topic {
     Plot,
     Cell,
     Fitting,
+    LeBail,
     Series,
     Projects,
     Shortcuts,
 }
 
 impl Topic {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::GettingStarted,
         Self::Plot,
         Self::Cell,
         Self::Fitting,
+        Self::LeBail,
         Self::Series,
         Self::Projects,
         Self::Shortcuts,
@@ -44,6 +46,7 @@ impl Topic {
             Self::Plot => "Plot and mouse",
             Self::Cell => "Setting the cell by hand",
             Self::Fitting => "Fitting peaks",
+            Self::LeBail => "Le Bail fit",
             Self::Series => "Series",
             Self::Projects => "Projects and undo",
             Self::Shortcuts => "Keyboard shortcuts",
@@ -145,6 +148,8 @@ fn page(ui: &mut egui::Ui, topic: Topic) {
                     ),
                     "For a pressure series, set the cell on the first profile, then press \
                      Fit series and look at the results with Series….",
+                    "To fit the whole profile at once, with several phases, switch to Le Bail \
+                     at the right of the toolbar (see Le Bail fit).",
                     &format!(
                         "Save everything in a project: File ▸ Save Project ({}).",
                         key(&SAVE)
@@ -299,6 +304,79 @@ fn page(ui: &mut egui::Ui, topic: Topic) {
                  the integration.",
             );
         }
+        Topic::LeBail => {
+            text(
+                ui,
+                "The Le Bail switch at the right of the toolbar fits the whole profile at \
+                 once instead of line by line: a Chebyshev background, and for each phase its \
+                 cell, its peak widths and one free intensity per line (no structure is \
+                 needed). Several phases are fitted together, overlapping lines included.",
+            );
+            steps(
+                ui,
+                &[
+                    "Select the profile; it needs a wavelength.",
+                    "Tick the crystals to include in the Crystals list: the visible crystals \
+                     are the phases.",
+                    "Set each cell by hand close to the peaks first: the Le Bail fit refines \
+                     from there and does not find a cell that is far off.",
+                    "If the background is hard to follow, tick 2θ range and fit a window only; \
+                     exclude the peaks that belong to no phase (diamond, gasket…).",
+                    &format!(
+                        "Press Refine ({}). The fit frees the parameters in stages: \
+                         background, cells, widths, peak shapes, then everything. Stop keeps \
+                         the result of the current cycle.",
+                        key(&FIT)
+                    ),
+                    "Apply sets the refined cell of a phase on its crystal.",
+                ],
+            );
+            table(
+                ui,
+                "le_bail_settings",
+                &[
+                    (
+                        "Range",
+                        "2θ range: fit only a window (From view takes the plot view). Exclude \
+                         regions: drag on the plot to leave a region out, click it to put it \
+                         back, Esc to finish",
+                    ),
+                    (
+                        "Background",
+                        "Number of terms of the Chebyshev polynomial over the fit range",
+                    ),
+                    ("Initial FWHM", "Width of every peak at the start, in 2θ"),
+                    (
+                        "Weights",
+                        "1/y (counting statistics), or 1/σ² when the file gives \
+                         uncertainties; or uniform",
+                    ),
+                    (
+                        "Free",
+                        "Cells and widths to refine; shared by all phases uses one set of \
+                         widths for every phase (instrumental widths)",
+                    ),
+                ],
+            );
+            text(
+                ui,
+                "The results give Rwp, Rp, Rexp, the reduced χ² and the correlation factor k, \
+                 then one row per phase: cell, volume, range of FWHM and mean η of its lines. \
+                 Values carry k·σ on their last digits: 3.88148(26) is 3.88148 ± 0.00026. \
+                 Rest the mouse on a value or an index for its meaning.",
+            );
+            text(
+                ui,
+                "These errors are statistical: they assume the model is exact. With \
+                 non-hydrostatic stress the lines do not share one cell and the free widths \
+                 hide the misfit, so the real uncertainty is larger. Compare with the \
+                 peak-by-peak refinement, whose line-to-line scatter shows it.",
+            );
+            text(
+                ui,
+                "As for peak fits, there is no 2θ zero offset and no sample displacement.",
+            );
+        }
         Topic::Series => {
             text(
                 ui,
@@ -336,7 +414,7 @@ fn page(ui: &mut egui::Ui, topic: Topic) {
                 ui,
                 "A project (.ringo) holds the whole session: the profiles with their data, so \
                  that it opens without the .xy files, the crystals and their cells, the fit \
-                 settings, the last fit and the series.",
+                 settings, the last fit, the Le Bail settings and result, and the series.",
             );
             let (save, save_as, open) = (key(&SAVE), key(&SAVE_AS), key(&OPEN_PROJECT));
             table(
@@ -359,7 +437,8 @@ fn page(ui: &mut egui::Ui, topic: Topic) {
                 ui,
                 &format!(
                     "Edit ▸ Undo ({}) and Redo ({} or {}) go back through cells, crystals, \
-                     ticked lines, fit settings, fits, series and loaded profiles. A drag or a \
+                     ticked lines, fit settings, fits, Le Bail settings and results, series \
+                     and loaded profiles. A drag or a \
                      run of arrow keys is one step, a whole series too. The view (axis, zoom, \
                      offset) and the selection are not part of the history. While a text field \
                      is being edited, the shortcut undoes the typing instead.",
@@ -382,7 +461,7 @@ fn page(ui: &mut egui::Ui, topic: Topic) {
                 (format!("{} or {}", key(&REDO), key(&REDO_ALT)), "Redo"),
                 (key(&LIBRARY), "Add a crystal from the library"),
                 (key(&IMPORT_CIF), "Import a CIF"),
-                (key(&FIT), "Fit peaks"),
+                (key(&FIT), "Fit peaks, or Refine in Le Bail mode"),
                 (key(&REMOVE_PROFILE), "Remove the selected profile"),
                 ("← / →".to_owned(), "Move the lines of the active crystal"),
                 ("Shift + ← / →".to_owned(), "Same, ten times faster"),
@@ -393,7 +472,8 @@ fn page(ui: &mut egui::Ui, topic: Topic) {
                 (key(&HELP), "This help"),
                 (
                     "Esc".to_owned(),
-                    "Close the help, the library or the space-group browser",
+                    "Close the help, the library or the space-group browser; finish drawing \
+                     excluded regions",
                 ),
                 (key(&QUIT), "Quit"),
             ];

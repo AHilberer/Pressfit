@@ -5,7 +5,8 @@
 <h1 align="center">Ringo</h1>
 
 Desktop application for synchrotron X-ray powder diffraction: fits the peaks of integrated
-profiles line by line and refines the unit cell of the phases, with errors. Written in Rust
+profiles line by line and refines the unit cell of the phases, with errors, or fits the whole
+profile with several phases (Le Bail). Written in Rust
 with egui; tested on Linux and Windows.
 
 - Reads `.xy` profiles from pyFAI and Dioptas (2θ, d or q, wavelength from the header).
@@ -13,6 +14,8 @@ with egui; tested on Linux and Windows.
   hand by dragging lines on the plot.
 - Peak fits (pseudo-Voigt, Pearson VII, symmetric or split) with a local background and
   optional decomposition of overlapping lines; cell refinement on the fitted positions.
+- Le Bail fits of the whole profile, several phases at once: Chebyshev background, Caglioti
+  widths, free intensities, staged refinement, 2θ range and excluded regions.
 - Series of profiles fitted in one go, with maps and plots of the results.
 - Projects that keep the whole session, undo and redo, CSV and CIF export.
 
