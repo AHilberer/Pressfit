@@ -42,7 +42,7 @@ jobs:
     env:
       FILE: Ringo-${{ needs.version.outputs.version }}-x86_64.AppImage
     steps:
-      - run: dnf install -y gcc git binutils
+      - run: dnf install -y gcc git binutils file
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
