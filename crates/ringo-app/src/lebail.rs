@@ -1,0 +1,581 @@
+//! Le Bail mode: settings, the background refinement job, the panel and the curves drawn on the
+//! plot.
+//!
+//! The phases are the visible crystals (ticked in the list); the profile is the selected one.
+//! The refinement runs on a background thread and reports its progress after each cycle; it can
+//! be stopped. Its result keeps the indices of the profile and of the crystals it used.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+
+use eframe::egui::{self, RichText};
+use ringo_core::axis::convert;
+use ringo_core::{Axis, ChebyshevBackground};
+use ringo_cryst::{
+    CellConstraints, CellParameter, Crystal, LeBailData, LeBailModel, LeBailOutcome,
+    LeBailParameter, LeBailPhase, LeBailProgress, LeBailSettings, LeBailWeighting, PeakWidth,
+    ReflectionRange, UnitCell, WidthParameter, estimate_background, refine_le_bail,
+};
+
+use crate::fitting::FitCurve;
+
+/// Reflections are listed this far beyond the ends of the profile (degrees 2θ), so that a peak
+/// whose tail reaches into the data is in the model.
+const REFLECTION_MARGIN: f64 = 1.0;
+
+/// Settings of the Le Bail panel.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LeBailUiSettings {
+    /// Terms of the Chebyshev background.
+    pub background_terms: usize,
+    pub weighting: LeBailWeighting,
+    /// FWHM of every peak at the start (degrees 2θ).
+    pub initial_fwhm: f64,
+    pub refine_cells: bool,
+    pub refine_widths: bool,
+}
+
+impl Default for LeBailUiSettings {
+    fn default() -> Self {
+        Self {
+            background_terms: 6,
+            weighting: LeBailWeighting::Statistical,
+            initial_fwhm: 0.05,
+            refine_cells: true,
+            refine_widths: true,
+        }
+    }
+}
+
+fn weighting_label(weighting: LeBailWeighting) -> &'static str {
+    match weighting {
+        LeBailWeighting::Statistical => "1/y (or 1/σ²)",
+        LeBailWeighting::Uniform => "uniform",
+    }
+}
+
+/// One phase given to the job.
+pub struct PhaseInput {
+    pub crystal: usize,
+    pub name: String,
+    pub crystal_data: Crystal,
+}
+
+/// Everything the background refinement needs, owned.
+pub struct LeBailInput {
+    pub profile: usize,
+    pub x: Vec<f64>,
+    pub y: Vec<f64>,
+    pub sigma: Option<Vec<f64>>,
+    pub axis: Axis,
+    pub wavelength: f64,
+    pub phases: Vec<PhaseInput>,
+    pub settings: LeBailUiSettings,
+}
+
+/// Result of a refinement of the selected profile.
+#[derive(Debug, Clone)]
+pub struct LeBailSession {
+    pub profile: usize,
+    /// Crystal of each phase, in the order of the model.
+    pub crystals: Vec<usize>,
+    pub names: Vec<String>,
+    pub result: Result<LeBailOutcome, String>,
+    /// Calculated profile and difference, on the profile axis.
+    pub curves: Vec<FitCurve>,
+}
+
+impl LeBailSession {
+    /// Refined cell of a phase, if the refinement succeeded.
+    pub fn cell(&self, phase: usize) -> Option<UnitCell> {
+        let outcome = self.result.as_ref().ok()?;
+        Some(*outcome.model.phases.get(phase)?.cell())
+    }
+
+    /// Results as tab-separated text: indices, then each phase's cell, volume and widths.
+    pub fn text(&self) -> Option<String> {
+        let outcome = self.result.as_ref().ok()?;
+        let s = &outcome.statistics;
+        let mut text = format!(
+            "Rwp\t{:.4}\nRp\t{:.4}\nRexp\t{:.4}\nreduced chi2\t{:.4}\npoints\t{}\nparameters\t{}\n",
+            s.rwp, s.rp, s.rexp, s.reduced_chi2, s.points, s.parameters
+        );
+        for (index, phase) in outcome.model.phases.iter().enumerate() {
+            text.push_str(&format!("\n{}\n", self.names[index]));
+            for parameter in phase.constraints().free_parameters() {
+                let key = LeBailParameter::Cell {
+                    phase: index,
+                    parameter,
+                };
+                text.push_str(&format!(
+                    "{}\t{}\t{}\n",
+                    parameter.label(),
+                    phase.cell().get(parameter),
+                    outcome.error(key).unwrap_or(f64::NAN)
+                ));
+            }
+            text.push_str(&format!("V\t{}\n", phase.cell().volume()));
+            for parameter in WidthParameter::ALL {
+                text.push_str(&format!(
+                    "{}\t{}\n",
+                    parameter.label(),
+                    phase.width.get(parameter)
+                ));
+            }
+        }
+        Some(text)
+    }
+}
+
+/// Runs the refinement; `progress` is called after each cycle and stops it by returning false.
+pub fn run(input: LeBailInput, progress: impl FnMut(LeBailProgress) -> bool) -> LeBailSession {
+    let crystals = input.phases.iter().map(|p| p.crystal).collect();
+    let names = input.phases.iter().map(|p| p.name.clone()).collect();
+    let (result, curves) = match refine(&input, progress) {
+        Ok((outcome, curves)) => (Ok(outcome), curves),
+        Err(error) => (Err(error), Vec::new()),
+    };
+    LeBailSession {
+        profile: input.profile,
+        crystals,
+        names,
+        result,
+        curves,
+    }
+}
+
+fn refine(
+    input: &LeBailInput,
+    progress: impl FnMut(LeBailProgress) -> bool,
+) -> Result<(LeBailOutcome, Vec<FitCurve>), String> {
+    let wavelength = input.wavelength;
+    // Points on 2θ, sorted (a d axis runs the other way); `order` maps them back.
+    let two_theta: Vec<Option<f64>> = input
+        .x
+        .iter()
+        .map(|&x| convert(x, input.axis, Axis::TwoTheta, Some(wavelength)).ok())
+        .collect();
+    let mut order: Vec<usize> = (0..input.x.len())
+        .filter(|&i| two_theta[i].is_some_and(f64::is_finite))
+        .collect();
+    order.sort_by(|&i, &j| {
+        two_theta[i]
+            .unwrap_or(0.0)
+            .total_cmp(&two_theta[j].unwrap_or(0.0))
+    });
+    order.dedup_by(|j, i| two_theta[*i] == two_theta[*j]);
+    if order.len() < 10 {
+        return Err("Too few points on the 2θ axis".to_owned());
+    }
+    let x: Vec<f64> = order.iter().map(|&i| two_theta[i].unwrap_or(0.0)).collect();
+    let y: Vec<f64> = order.iter().map(|&i| input.y[i]).collect();
+    let sigma: Option<Vec<f64>> = input
+        .sigma
+        .as_ref()
+        .map(|s| order.iter().map(|&i| s[i]).collect());
+    let (low, high) = (x[0], x[x.len() - 1]);
+    let settings = &input.settings;
+    let background = ChebyshevBackground::flat(low, high, settings.background_terms, 0.0)
+        .ok_or("The profile covers no 2θ range")?;
+    let mut model = LeBailModel::new(wavelength, background);
+    for phase in &input.phases {
+        let crystal = &phase.crystal_data;
+        let mut model_phase =
+            LeBailPhase::from_crystal(crystal, PeakWidth::constant(settings.initial_fwhm, 0.5))
+                .map_err(|e| format!("{}: {e}", phase.name))?;
+        let generator = crystal
+            .reflection_generator()
+            .map_err(|e| format!("{}: {e}", phase.name))?;
+        model_phase
+            .generate_reflections(
+                &generator,
+                ReflectionRange::TwoTheta {
+                    min: (low - REFLECTION_MARGIN).max(0.01),
+                    max: (high + REFLECTION_MARGIN).min(179.0),
+                    wavelength,
+                },
+            )
+            .map_err(|e| format!("{}: {e}", phase.name))?;
+        if model_phase.reflections.is_empty() {
+            return Err(format!("{} has no line on this profile", phase.name));
+        }
+        model.phases.push(model_phase);
+    }
+    let data = LeBailData::new(&x, &y, sigma.as_deref(), settings.weighting, |_| true)
+        .map_err(|e| e.to_string())?;
+    estimate_background(&mut model, &data);
+    let fixed = model
+        .parameters()
+        .into_iter()
+        .filter(|p| match p {
+            LeBailParameter::Cell { .. } => !settings.refine_cells,
+            LeBailParameter::Width { .. } => !settings.refine_widths,
+            LeBailParameter::Background(_) => false,
+        })
+        .collect();
+    let refinement = LeBailSettings {
+        fixed,
+        ..LeBailSettings::default()
+    };
+    let outcome =
+        refine_le_bail(&model, &data, &refinement, progress).map_err(|e| e.to_string())?;
+    let mut calculated = vec![0.0; x.len()];
+    outcome.model.calculate(&x, &mut calculated);
+    let curve = FitCurve {
+        x: order.iter().map(|&i| input.x[i]).collect(),
+        residual: y.iter().zip(&calculated).map(|(o, c)| o - c).collect(),
+        model: calculated,
+    };
+    Ok((outcome, vec![curve]))
+}
+
+enum Message {
+    Progress(LeBailProgress),
+    Done(Box<LeBailSession>),
+}
+
+/// A refinement running on a background thread.
+#[derive(Default)]
+pub struct LeBailJob {
+    receiver: Option<mpsc::Receiver<Message>>,
+    stop: Arc<AtomicBool>,
+    progress: Option<LeBailProgress>,
+}
+
+impl LeBailJob {
+    pub fn is_running(&self) -> bool {
+        self.receiver.is_some()
+    }
+
+    /// Last progress report of the running refinement.
+    pub const fn progress(&self) -> Option<LeBailProgress> {
+        self.progress
+    }
+
+    pub fn start(&mut self, ctx: &egui::Context, input: LeBailInput) {
+        let (sender, receiver) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let ctx = ctx.clone();
+        let thread_stop = Arc::clone(&stop);
+        std::thread::spawn(move || {
+            let progress_sender = sender.clone();
+            let progress_ctx = ctx.clone();
+            let session = run(input, |report| {
+                let _ = progress_sender.send(Message::Progress(report));
+                progress_ctx.request_repaint();
+                !thread_stop.load(Ordering::Relaxed)
+            });
+            let _ = sender.send(Message::Done(Box::new(session)));
+            ctx.request_repaint();
+        });
+        self.receiver = Some(receiver);
+        self.stop = stop;
+        self.progress = None;
+    }
+
+    /// Asks the running refinement to stop after its current cycle (it then returns its state).
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    pub fn poll(&mut self) -> Option<LeBailSession> {
+        loop {
+            let message = self.receiver.as_ref()?.try_recv();
+            match message {
+                Ok(Message::Progress(report)) => self.progress = Some(report),
+                Ok(Message::Done(session)) => {
+                    self.receiver = None;
+                    self.progress = None;
+                    return Some(*session);
+                }
+                Err(mpsc::TryRecvError::Empty) => return None,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.receiver = None;
+                    self.progress = None;
+                    return None;
+                }
+            }
+        }
+    }
+}
+
+/// What the user asked for in the Le Bail panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeBailAction {
+    Refine,
+    Stop,
+    /// Set the refined cell of this phase (index in the session) as the crystal's cell.
+    ApplyCell(usize),
+    Copy,
+}
+
+/// State of the job and of the selection, for the panel.
+pub struct LeBailPanelState<'a> {
+    /// Why the refinement cannot be started.
+    pub can_refine: Option<&'a str>,
+    pub running: bool,
+    pub progress: Option<LeBailProgress>,
+    /// Names of the visible crystals: the phases of the next refinement.
+    pub phases: Vec<&'a str>,
+}
+
+/// Settings rows and results.
+pub fn le_bail_panel(
+    ui: &mut egui::Ui,
+    settings: &mut LeBailUiSettings,
+    session: Option<&LeBailSession>,
+    state: &LeBailPanelState<'_>,
+) -> Option<LeBailAction> {
+    let mut action = None;
+    ui.horizontal_wrapped(|ui| {
+        if state.running {
+            if ui
+                .button("Stop")
+                .on_hover_text("Stop after the current cycle and keep its result")
+                .clicked()
+            {
+                action = Some(LeBailAction::Stop);
+            }
+            let text = state.progress.map_or_else(
+                || "Refining…".to_owned(),
+                |p| {
+                    format!(
+                        "Stage {}/{} ({}), cycle {}: Rwp {:.2} %",
+                        p.stage_index + 1,
+                        p.stage_count,
+                        p.stage.name(),
+                        p.cycle,
+                        p.rwp * 100.0
+                    )
+                },
+            );
+            ui.spinner();
+            ui.label(text);
+        } else {
+            let refine = ui
+                .add_enabled(
+                    state.can_refine.is_none(),
+                    egui::Button::new("Refine")
+                        .shortcut_text(ui.ctx().format_shortcut(&crate::fitting::FIT)),
+                )
+                .on_hover_text(
+                    "Le Bail fit of the selected profile with the visible crystals: background, \
+                     then cells, then peak widths and shapes",
+                );
+            if let Some(reason) = state.can_refine {
+                refine.on_disabled_hover_text(reason);
+            } else if refine.clicked() {
+                action = Some(LeBailAction::Refine);
+            }
+        }
+        ui.separator();
+        ui.add_enabled_ui(!state.running, |ui| {
+            let label = ui.label("Background terms").id;
+            ui.add(egui::DragValue::new(&mut settings.background_terms).range(1..=20))
+                .labelled_by(label)
+                .on_hover_text("Terms of the Chebyshev polynomial of the background");
+            let label = ui.label("Weights").id;
+            egui::ComboBox::from_id_salt("le_bail_weights")
+                .selected_text(weighting_label(settings.weighting))
+                .show_ui(ui, |ui| {
+                    for weighting in [LeBailWeighting::Statistical, LeBailWeighting::Uniform] {
+                        ui.selectable_value(
+                            &mut settings.weighting,
+                            weighting,
+                            weighting_label(weighting),
+                        );
+                    }
+                })
+                .response
+                .labelled_by(label)
+                .on_hover_text(
+                    "1/σ² if the file gives uncertainties, otherwise 1/y (counting statistics)",
+                );
+            let label = ui.label("Initial FWHM").id;
+            ui.add(
+                egui::DragValue::new(&mut settings.initial_fwhm)
+                    .speed(0.001)
+                    .range(1e-4..=5.0)
+                    .suffix("°"),
+            )
+            .labelled_by(label)
+            .on_hover_text("Width of every peak at the start, in 2θ");
+            ui.separator();
+            ui.label("Free:");
+            ui.checkbox(&mut settings.refine_cells, "cells")
+                .on_hover_text("Refine the cells (otherwise they stay as set by hand)");
+            ui.checkbox(&mut settings.refine_widths, "widths")
+                .on_hover_text(
+                    "Refine U, V, W and η (otherwise every peak keeps the initial FWHM)",
+                );
+        });
+    });
+    ui.horizontal_wrapped(|ui| {
+        if state.phases.is_empty() {
+            ui.weak("Phases: none. Tick the crystals to include in the list.");
+        } else {
+            ui.weak(format!(
+                "Phases (the visible crystals): {}",
+                state.phases.join(", ")
+            ));
+        }
+    });
+    ui.separator();
+    let Some(session) = session else {
+        ui.weak("Select a profile, tick the crystals to include, then Refine.");
+        return action;
+    };
+    let outcome = match &session.result {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+            return action;
+        }
+    };
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                for (index, phase) in outcome.model.phases.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&session.names[index]).strong());
+                        if ui
+                            .button("Apply to crystal")
+                            .on_hover_text("Set the refined cell as the cell of the crystal")
+                            .clicked()
+                        {
+                            action = Some(LeBailAction::ApplyCell(index));
+                        }
+                    });
+                    phase_grid(ui, index, phase, outcome);
+                    ui.add_space(4.0);
+                }
+            });
+            ui.separator();
+            ui.vertical(|ui| {
+                let s = &outcome.statistics;
+                ui.label(RichText::new("Agreement").strong());
+                egui::Grid::new("le_bail_statistics")
+                    .spacing([10.0, 2.0])
+                    .show(ui, |ui| {
+                        for (name, value) in [
+                            ("Rwp", format!("{:.2} %", s.rwp * 100.0)),
+                            ("Rp", format!("{:.2} %", s.rp * 100.0)),
+                            ("Rexp", format!("{:.2} %", s.rexp * 100.0)),
+                            ("χ²ᵣ", format!("{:.3}", s.reduced_chi2)),
+                        ] {
+                            ui.label(name);
+                            ui.label(value);
+                            ui.end_row();
+                        }
+                    });
+                ui.weak(format!("{} points, {} parameters", s.points, s.parameters));
+                if outcome.stopped {
+                    ui.colored_label(ui.visuals().warn_fg_color, "Stopped before the end");
+                }
+                if ui
+                    .button("Copy")
+                    .on_hover_text("Copy the results (tab-separated)")
+                    .clicked()
+                {
+                    action = Some(LeBailAction::Copy);
+                }
+            });
+        });
+    });
+    action
+}
+
+/// Refined cell (free parameters with errors), volume, and widths of one phase.
+fn phase_grid(ui: &mut egui::Ui, index: usize, phase: &LeBailPhase, outcome: &LeBailOutcome) {
+    egui::Grid::new(("le_bail_phase", index))
+        .spacing([10.0, 2.0])
+        .show(ui, |ui| {
+            let constraints: &CellConstraints = phase.constraints();
+            for parameter in CellParameter::ALL {
+                if !constraints.is_free(parameter) {
+                    continue;
+                }
+                let digits = if parameter.is_length() { 6 } else { 4 };
+                let key = LeBailParameter::Cell {
+                    phase: index,
+                    parameter,
+                };
+                ui.label(parameter.label());
+                ui.label(format!("{:.digits$}", phase.cell().get(parameter)));
+                ui.label(
+                    outcome
+                        .error(key)
+                        .map_or_else(String::new, |e| format_error(e, digits)),
+                );
+                ui.end_row();
+            }
+            ui.label("V");
+            ui.label(format!("{:.4}", phase.cell().volume()));
+            ui.end_row();
+        });
+    let w = &phase.width;
+    ui.weak(format!(
+        "U, V, W = {:.3e}, {:.3e}, {:.3e}; η₀, η₁ = {:.3}, {:.2e}",
+        w.u, w.v, w.w, w.eta0, w.eta1
+    ));
+}
+
+fn format_error(error: f64, digits: usize) -> String {
+    if error.is_nan() {
+        "± n/a".to_owned()
+    } else if error == 0.0 {
+        String::new()
+    } else {
+        format!("± {error:.digits$}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gold_on_the_d_axis_matches_the_2theta_axis() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/data/xy/gold_dioptas.xy"
+        );
+        let profile = ringo_io::read_xy(path).unwrap();
+        let wavelength = profile.wavelength().unwrap();
+        let gold = || {
+            let group = ringo_cryst::SpaceGroup::from_symbol("Fm-3m").unwrap();
+            Crystal::new("Au", group, UnitCell::cubic(3.977).unwrap(), Vec::new()).unwrap()
+        };
+        let input = |axis: Axis, x: Vec<f64>| LeBailInput {
+            profile: 0,
+            x,
+            y: profile.y().to_vec(),
+            sigma: None,
+            axis,
+            wavelength,
+            phases: vec![PhaseInput {
+                crystal: 0,
+                name: "Au".to_owned(),
+                crystal_data: gold(),
+            }],
+            settings: LeBailUiSettings {
+                refine_widths: true,
+                ..LeBailUiSettings::default()
+            },
+        };
+        let on_two_theta = run(input(Axis::TwoTheta, profile.x().to_vec()), |_| true);
+        let d: Vec<f64> = profile
+            .x()
+            .iter()
+            .map(|&x| convert(x, Axis::TwoTheta, Axis::DSpacing, Some(wavelength)).unwrap())
+            .collect();
+        let on_d = run(input(Axis::DSpacing, d.clone()), |_| true);
+        let (a, b) = (on_two_theta.cell(0).unwrap(), on_d.cell(0).unwrap());
+        assert!((a.a() - b.a()).abs() < 1e-6, "{} vs {}", a.a(), b.a());
+        assert!((3.9742..3.9817).contains(&a.a()));
+        // The curve is on the profile axis, one point per point of the profile.
+        assert_eq!(on_d.curves[0].x.len(), d.len());
+        assert!(on_d.curves[0].x.iter().all(|x| d.contains(x)));
+        assert!(on_two_theta.text().unwrap().starts_with("Rwp\t"));
+    }
+}

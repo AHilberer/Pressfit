@@ -16,6 +16,7 @@ mod crystals;
 mod fitting;
 mod help;
 mod history;
+mod lebail;
 mod loading;
 mod plot;
 mod prefs;

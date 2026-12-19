@@ -20,6 +20,10 @@ use crate::crystals::{
 use crate::fitting::{self, FitAction, FitInput, FitJob, FitSession, FitSettings, PanelState};
 use crate::help::{self, HelpWindow, Topic};
 use crate::history::{self, CrystalState, History, Shared, Snapshot};
+use crate::lebail::{
+    LeBailAction, LeBailInput, LeBailJob, LeBailPanelState, LeBailSession, LeBailUiSettings,
+    PhaseInput,
+};
 use crate::loading::WavelengthUnit;
 use crate::loading::{self, DialogAction, FilePicker, FileRequest, MissingInfoDialog, PendingFile};
 use crate::plot::{
@@ -50,6 +54,15 @@ pub(crate) const SAVE_AS: KeyboardShortcut =
 /// Range accepted for the saved interface scale.
 const UI_SCALE_MIN: f32 = 0.7;
 const UI_SCALE_MAX: f32 = 2.0;
+
+/// Mode of the fit panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FitMode {
+    /// Peak-by-peak fits, then refinement of the active crystal's cell (as PDIndexer).
+    Peaks,
+    /// Le Bail refinement of the whole profile with the visible crystals.
+    LeBail,
+}
 
 /// A line of the active crystal being dragged on the plot.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -133,6 +146,12 @@ pub struct RingoApp {
     fit_session: Option<Arc<FitSession>>,
     fit_job: FitJob,
     show_fit_panel: bool,
+    /// Peak-by-peak fits or Le Bail refinement (switch of the toolbar).
+    fit_mode: FitMode,
+    le_bail_settings: LeBailUiSettings,
+    /// Last Le Bail refinement (not in the undo history nor in projects yet).
+    le_bail_session: Option<Arc<LeBailSession>>,
+    le_bail_job: LeBailJob,
     /// Fits of the active crystal on every profile (sequential analysis).
     /// Shared with the undo history (copied when changed, `Arc::make_mut`).
     batch: Option<Arc<BatchRun>>,
@@ -206,6 +225,10 @@ impl RingoApp {
             fit_session: None,
             fit_job: FitJob::default(),
             show_fit_panel: false,
+            fit_mode: FitMode::Peaks,
+            le_bail_settings: LeBailUiSettings::default(),
+            le_bail_session: None,
+            le_bail_job: LeBailJob::default(),
             batch: None,
             batch_job: BatchJob::default(),
             series_window: SeriesWindow::default(),
@@ -364,7 +387,7 @@ impl RingoApp {
     /// Why profiles and crystals cannot be removed right now, if they cannot: a running fit or
     /// series refers to them by their place in the lists.
     fn removal_blocker(&self) -> Option<&'static str> {
-        (self.fit_job.is_running() || self.batch_job.is_running())
+        (self.fitting() || self.batch_job.is_running())
             .then_some("Wait for the running fit to finish")
     }
 
@@ -378,6 +401,7 @@ impl RingoApp {
             return;
         }
         let name = self.profiles.remove(index).profile.name().to_owned();
+        self.le_bail_session = None;
         match self.fit_session.as_ref().map(|s| s.profile) {
             Some(p) if p == index => self.fit_session = None,
             Some(p) if p > index => {
@@ -413,6 +437,7 @@ impl RingoApp {
         self.profiles.clear();
         self.selected = None;
         self.fit_session = None;
+        self.le_bail_session = None;
         self.batch = None;
         self.drawn_axis = None;
         self.status = Some((StatusKind::Info, format!("Removed {count} profile(s)")));
@@ -470,6 +495,7 @@ impl RingoApp {
             return;
         }
         self.crystals.remove(index);
+        self.le_bail_session = None;
         match self.batch.as_ref().map(|b| b.crystal) {
             Some(c) if c == index => {
                 self.batch_job.cancel();
@@ -703,7 +729,7 @@ impl RingoApp {
     fn project_blocker(&self) -> Option<&'static str> {
         if self.project_job.is_running() {
             Some("A project is being opened or saved")
-        } else if self.fit_job.is_running() || self.batch_job.is_running() {
+        } else if self.fitting() || self.batch_job.is_running() {
             Some("Wait for the running fit to finish")
         } else {
             None
@@ -988,7 +1014,7 @@ impl RingoApp {
 
     /// Why undo and redo are unavailable right now, if they are.
     fn undo_blocker(&self) -> Option<&'static str> {
-        if self.fit_job.is_running() || self.batch_job.is_running() {
+        if self.fitting() || self.batch_job.is_running() {
             Some("Wait for the running fit to finish")
         } else if self.project_job.is_running() {
             Some("A project is being opened or saved")
@@ -1048,6 +1074,7 @@ impl RingoApp {
         self.fit_settings = snapshot.fit_settings;
         self.intensity_options = snapshot.intensity_options;
         self.fit_session = snapshot.fit_session.as_ref().map(|s| Arc::clone(&s.0));
+        self.le_bail_session = None;
         self.batch = snapshot.batch.as_ref().map(|s| Arc::clone(&s.0));
         self.hovered_line = None;
         self.pressed_on_line = false;
@@ -1079,6 +1106,7 @@ impl RingoApp {
         self.intensity_options = session.intensity_options;
         self.show_fit_panel = session.show_fit_panel;
         self.fit_session = session.fit.map(Arc::new);
+        self.le_bail_session = None;
         self.batch = session.series.map(Arc::new);
         self.hovered_line = None;
         self.pressed_on_line = false;
@@ -1135,10 +1163,129 @@ impl RingoApp {
         }
     }
 
+    /// A single fit or a Le Bail refinement is running (not a series).
+    fn fitting(&self) -> bool {
+        self.fit_job.is_running() || self.le_bail_job.is_running()
+    }
+
+    /// Why the Le Bail refinement cannot be started, if it cannot.
+    fn le_bail_blocker(&self) -> Option<&'static str> {
+        if self.project_job.is_running() {
+            Some("A project is being opened or saved")
+        } else if self.fitting() || self.batch_job.is_running() {
+            Some("Wait for the running fit to finish")
+        } else if self.selected_profile().is_none() {
+            Some("Select a profile")
+        } else if self
+            .selected_profile()
+            .and_then(Profile::wavelength)
+            .is_none()
+        {
+            Some("The profile has no wavelength")
+        } else if !self.crystals.iter().any(|c| c.visible) {
+            Some("Tick at least one crystal (the visible crystals are the phases)")
+        } else {
+            None
+        }
+    }
+
+    /// Le Bail refinement of the selected profile with the visible crystals, in the background.
+    fn start_le_bail(&mut self, ctx: &egui::Context) {
+        if let Some(reason) = self.le_bail_blocker() {
+            self.status = Some((StatusKind::Warning, reason.to_owned()));
+            return;
+        }
+        let Some(profile_index) = self.selected else {
+            return;
+        };
+        let profile = &self.profiles[profile_index].profile;
+        let Some(wavelength) = profile.wavelength() else {
+            return;
+        };
+        let phases = self
+            .crystals
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.visible)
+            .map(|(index, c)| PhaseInput {
+                crystal: index,
+                name: c.crystal.name.clone(),
+                crystal_data: c.crystal.clone(),
+            })
+            .collect();
+        let input = LeBailInput {
+            profile: profile_index,
+            x: profile.x().to_vec(),
+            y: profile.y().to_vec(),
+            sigma: profile.sigma().map(<[f64]>::to_vec),
+            axis: profile.axis(),
+            wavelength,
+            phases,
+            settings: self.le_bail_settings,
+        };
+        self.le_bail_job.start(ctx, input);
+        self.show_fit_panel = true;
+        self.status = Some((StatusKind::Info, "Le Bail refinement…".to_owned()));
+    }
+
+    /// Takes the result of a finished Le Bail refinement.
+    fn finish_le_bail(&mut self, session: LeBailSession) {
+        self.status = Some(match &session.result {
+            Ok(outcome) => (
+                if outcome.stopped {
+                    StatusKind::Warning
+                } else {
+                    StatusKind::Info
+                },
+                format!(
+                    "Le Bail{}: Rwp = {:.2} %, χ²ᵣ = {:.3}",
+                    if outcome.stopped { " (stopped)" } else { "" },
+                    outcome.statistics.rwp * 100.0,
+                    outcome.statistics.reduced_chi2
+                ),
+            ),
+            Err(error) => (StatusKind::Error, format!("Le Bail: {error}")),
+        });
+        self.le_bail_session = Some(Arc::new(session));
+    }
+
+    fn handle_le_bail_action(&mut self, ctx: &egui::Context, action: LeBailAction) {
+        match action {
+            LeBailAction::Refine => self.start_le_bail(ctx),
+            LeBailAction::Stop => self.le_bail_job.stop(),
+            LeBailAction::ApplyCell(phase) => {
+                let Some(session) = &self.le_bail_session else {
+                    return;
+                };
+                let (Some(cell), Some(&index)) = (session.cell(phase), session.crystals.get(phase))
+                else {
+                    return;
+                };
+                if let Some(crystal) = self.crystals.get_mut(index) {
+                    match crystal.set_cell(cell) {
+                        Ok(()) => {
+                            crystal.last_refined = Some(cell);
+                            self.status = Some((
+                                StatusKind::Info,
+                                format!("Le Bail cell applied to {}", crystal.crystal.name),
+                            ));
+                        }
+                        Err(e) => self.status = Some((StatusKind::Error, e.to_string())),
+                    }
+                }
+            }
+            LeBailAction::Copy => {
+                if let Some(text) = self.le_bail_session.as_ref().and_then(|s| s.text()) {
+                    ctx.copy_text(text);
+                    self.status = Some((StatusKind::Info, "Le Bail results copied".to_owned()));
+                }
+            }
+        }
+    }
+
     /// Fits the ticked lines of the active crystal on the selected profile, in the background.
     fn start_fit(&mut self, ctx: &egui::Context) {
-        if self.fit_blocker().is_some() || self.fit_job.is_running() || self.batch_job.is_running()
-        {
+        if self.fit_blocker().is_some() || self.fitting() || self.batch_job.is_running() {
             return;
         }
         let (Some(profile_index), Some(crystal_index)) = (self.selected, self.active_crystal)
@@ -1254,10 +1401,7 @@ impl RingoApp {
 
     /// Fits the active crystal on every profile, in list order, in the background.
     fn start_series(&mut self, ctx: &egui::Context) {
-        if self.series_blocker().is_some()
-            || self.fit_job.is_running()
-            || self.batch_job.is_running()
-        {
+        if self.series_blocker().is_some() || self.fitting() || self.batch_job.is_running() {
             return;
         }
         let Some(crystal_index) = self.active_crystal else {
@@ -1570,7 +1714,13 @@ impl RingoApp {
         // Title row with the close button at its right end. The button used to be drawn over
         // the corner of the panel, where the settings row could cover it on a small screen.
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Fit").strong());
+            ui.label(
+                RichText::new(match self.fit_mode {
+                    FitMode::Peaks => "Fit",
+                    FitMode::LeBail => "Le Bail",
+                })
+                .strong(),
+            );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (close, response) =
                     ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
@@ -1596,6 +1746,29 @@ impl RingoApp {
                 }
             });
         });
+        if self.fit_mode == FitMode::LeBail {
+            let state = LeBailPanelState {
+                can_refine: self.le_bail_blocker(),
+                running: self.le_bail_job.is_running(),
+                progress: self.le_bail_job.progress(),
+                phases: self
+                    .crystals
+                    .iter()
+                    .filter(|c| c.visible)
+                    .map(|c| c.crystal.name.as_str())
+                    .collect(),
+            };
+            let action = crate::lebail::le_bail_panel(
+                ui,
+                &mut self.le_bail_settings,
+                self.le_bail_session.as_deref(),
+                &state,
+            );
+            if let Some(action) = action {
+                self.handle_le_bail_action(ui.ctx(), action);
+            }
+            return;
+        }
         let blocker = self.fit_blocker();
         let axis = self
             .selected_profile()
@@ -1608,7 +1781,7 @@ impl RingoApp {
             .flatten();
         let state = PanelState {
             axis,
-            running: self.fit_job.is_running() || self.batch_job.is_running(),
+            running: self.fitting() || self.batch_job.is_running(),
             can_fit: blocker,
             can_fit_series: self.series_blocker(),
             series_progress,
@@ -1724,7 +1897,10 @@ impl RingoApp {
             self.help_window.open = !self.help_window.open;
         }
         if ui.input_mut(|i| i.consume_shortcut(&fitting::FIT)) {
-            self.start_fit(ui.ctx());
+            match self.fit_mode {
+                FitMode::Peaks => self.start_fit(ui.ctx()),
+                FitMode::LeBail => self.start_le_bail(ui.ctx()),
+            }
         }
         // Without this check, Ctrl+Backspace in a text field would also remove the profile.
         if ui.ctx().memory(|m| m.focused().is_none())
@@ -1738,6 +1914,9 @@ impl RingoApp {
         }
         if let Some(session) = self.fit_job.poll() {
             self.finish_fit(session);
+        }
+        if let Some(session) = self.le_bail_job.poll() {
+            self.finish_le_bail(session);
         }
         if let Some(event) = self.project_job.poll() {
             self.finish_project_job(ui.ctx(), event);
@@ -2084,6 +2263,19 @@ impl RingoApp {
             };
             ui.add(slider)
                 .on_hover_text("Vertical shift between successive profiles");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                // Right to left: the last mode first.
+                let before = self.fit_mode;
+                ui.selectable_value(&mut self.fit_mode, FitMode::LeBail, "Le Bail")
+                    .on_hover_text(
+                        "Le Bail refinement of the whole profile with the visible crystals",
+                    );
+                ui.selectable_value(&mut self.fit_mode, FitMode::Peaks, "Peaks")
+                    .on_hover_text("Peak-by-peak fits, then refinement of the active crystal");
+                if self.fit_mode != before {
+                    self.show_fit_panel = true;
+                }
+            });
         });
     }
 
@@ -2424,11 +2616,18 @@ impl RingoApp {
                 visible: e.visible,
                 selected: self.selected == Some(i),
                 // Fitted curves only with the fit panel open: closing it returns to the plain view.
-                fit: self
-                    .fit_session
-                    .as_ref()
-                    .filter(|s| self.show_fit_panel && s.profile == i)
-                    .map(|s| s.curves.as_slice()),
+                fit: match self.fit_mode {
+                    FitMode::Peaks => self
+                        .fit_session
+                        .as_ref()
+                        .filter(|s| self.show_fit_panel && s.profile == i)
+                        .map(|s| s.curves.as_slice()),
+                    FitMode::LeBail => self
+                        .le_bail_session
+                        .as_ref()
+                        .filter(|s| self.show_fit_panel && s.profile == i)
+                        .map(|s| s.curves.as_slice()),
+                },
             })
             .collect();
         let reset = self.drawn_axis != Some(self.plot.axis);
@@ -3141,6 +3340,80 @@ mod tests {
             }
         }
         assert!(stuck.is_empty(), "close button hidden at widths {stuck:?}");
+    }
+
+    /// Le Bail mode from the interface: switch, refine the gold profile, apply the cell.
+    #[test]
+    fn le_bail_workflow() {
+        use egui_kittest::kittest::Queryable;
+        let mut app = RingoApp::new(&egui::Context::default());
+        app.load_files(&[corpus("gold_dioptas.xy")]);
+        add_from_library(&mut app, "Au");
+        app.crystals[0]
+            .set_cell(ringo_cryst::UnitCell::cubic(3.977).unwrap())
+            .unwrap();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size([1400.0, 900.0])
+            .build_ui_state(
+                |ui, app: &mut RingoApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
+                    app.show(ui);
+                },
+                app,
+            );
+        harness.run();
+        harness.get_by_label("Le Bail").click();
+        harness.run();
+        assert!(harness.state().fit_mode == FitMode::LeBail && harness.state().show_fit_panel);
+        // The button's label ends with its shortcut.
+        let refine = format!("Refine {}", harness.ctx.format_shortcut(&fitting::FIT));
+        harness
+            .get_by_role_and_label(egui::Role::Button, &refine)
+            .click();
+        // While it runs the spinner keeps repainting: step, do not wait for the UI to settle.
+        harness.step();
+        assert!(harness.state().le_bail_job.is_running());
+        // Nothing that would shift the indices of the running refinement.
+        harness.state_mut().remove_crystal(0);
+        assert_eq!(harness.state().crystals.len(), 1);
+        for _ in 0..3000 {
+            harness.step();
+            if !harness.state().le_bail_job.is_running() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        harness.run();
+        let session = harness.state().le_bail_session.clone().unwrap();
+        let outcome = session.result.as_ref().unwrap();
+        let a = outcome.model.phases[0].cell().a();
+        assert!((3.9742..3.9817).contains(&a), "a = {a}");
+        assert_eq!(session.curves.len(), 1);
+        assert!(
+            harness
+                .state()
+                .status
+                .as_ref()
+                .unwrap()
+                .1
+                .starts_with("Le Bail: Rwp")
+        );
+
+        harness.get_by_label("Apply to crystal").click();
+        harness.run();
+        assert_eq!(harness.state().crystals[0].crystal.cell().a(), a);
+        assert_eq!(harness.state().crystals[0].last_refined.unwrap().a(), a);
+
+        // Back to the peak fits: their panel, and the Le Bail curves are no longer drawn.
+        harness.get_by_label("Peaks").click();
+        harness.run();
+        assert!(harness.state().fit_mode == FitMode::Peaks);
+        assert!(
+            harness
+                .query_by_role_and_label(egui::Role::Button, &refine)
+                .is_none()
+        );
     }
 
     /// The real gesture: hover a line of the active crystal, drag it with the left button. The
