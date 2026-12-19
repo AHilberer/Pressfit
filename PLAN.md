@@ -41,8 +41,8 @@ pas un traitement du profil.
 - Automatisation (macros, CLI, module Python).
 - Traduction de l'interface : elle est en anglais seulement.
 - Affinement du décalage de zéro en 2θ : **exclu volontairement**, pas seulement reporté.
-- Ajustement du profil complet (Le Bail, Rietveld) : peut-être plus tard. Les fits restent pic par
-  pic, comme dans PDIndexer.
+- Rietveld. L'ajustement **Le Bail** du profil complet est prévu pour la version 1.1 (phase 10,
+  décision 14) ; le mode pic par pic, comme dans PDIndexer, reste le mode par défaut.
 
 ### Améliorations visées par rapport à PDIndexer
 - Linux et Windows (macOS possible plus tard), HiDPI, thème clair/sombre, interface épurée.
@@ -230,8 +230,8 @@ Légende : **Livrable** = ce qui doit exister à la fin ; **Validation** = comme
 ### Phase 8 — Fonctions avancées
 - [ ] **T8.1** Phase Finder (recherche des phases de la base compatibles avec les pics observés).
 - [ ] **T8.2** Indexation de mailles inconnues (type CellFinder/DICVOL) : complexe, à évaluer.
-- [ ] **T8.3** (peut-être) Ajustement Le Bail du profil complet, voire Rietveld : à décider une
-  fois les fits simples en service.
+- [ ] **T8.3** ~~Le Bail, voire Rietveld~~ : Le Bail **déplacé en phase 10** (décision 14) ;
+  Rietveld reste hors périmètre.
 
 ### Phase 9 — Distribution
 - [x] **T9.1** Paquets : AppImage (Linux) et exécutable Windows autonome, construits et publiés
@@ -240,6 +240,79 @@ Légende : **Livrable** = ce qui doit exister à la fin ; **Validation** = comme
 - [x] **T9.2** Documentation utilisateur : guide en Markdown (`docs/user-guide.md`) et README.
   Pas de mdBook ni de guide de migration depuis PDIndexer (décision de l'utilisateur,
   2026-12-18 : documentation sobre, peu de références à PDIndexer).
+
+### Phase 10 — Ajustement Le Bail (version 1.1)
+
+Objectif (décision 14) : un **vrai ajustement Le Bail, multiphase**, avec une interface nettement
+plus simple que FullProf ou GSAS-II. L'utilisateur choisit les phases et clique sur « Refine » ; une
+stratégie par étapes, automatique, libère les paramètres dans le bon ordre. Les réglages fins
+restent accessibles, mais repliés.
+
+**Modèle.** Sur un profil, dans une plage 2θ choisie (hors zones exclues) :
+
+y_calc(2θ) = B(2θ) + Σ_phases Σ_raies I_k · Ω(2θ − 2θ_k ; H_k, η_k)
+
+- 2θ_k calculée depuis la maille de la phase et λ du profil (`ReflectionLine` : les raies de même
+  d forment une seule raie, d'intensité unique). **Aucun décalage de zéro**, ni déplacement
+  d'échantillon : la 2θ vient de la calibration.
+- Ω : pseudo-Voigt normalisée en aire (celle de `ringo-core::peak`).
+- Largeur par phase, loi de Caglioti : H² = U tan²θ + V tanθ + W ; mélange η = η₀ + η₁·2θ.
+- Fond B commun à tout le profil : polynôme de Tchebychev d'ordre N (6 par défaut) sur la plage.
+- I_k : intensités extraites par la boucle de Le Bail, pas affinées par moindres carrés :
+  I_k ← Σᵢ I_k Ω_ik (y_obs,i − B_i) / (y_calc,i − B_i).
+- Poids : 1/σ² si le fichier donne des incertitudes, sinon 1/y_obs (borné), uniforme en option.
+  Erreurs recalées par le χ² réduit, comme pour les fits de pics.
+- Paramètres affinés par Levenberg-Marquardt (`ringo-core::fit`), intensités fixées pendant
+  chaque passe : paramètres libres de chaque maille (contraintes du système), U, V, W, η₀, η₁ par
+  phase, coefficients du fond. Jacobien analytique : dérivées de d déjà fournies par
+  `Reflection::d_spacing_derivatives`, puis ∂2θ/∂d et gradients de la pseudo-Voigt.
+- Un pic n'est calculé que sur ±N·H autour de 2θ_k (performance).
+
+**Stratégie automatique** (le bouton « Refine ») : (1) fond + intensités ; (2) + mailles ;
+(3) + W ; (4) + U, V, η₀ ; (5) tout ensemble jusqu'à stabilité de Rwp. Départ : maille actuelle du
+cristal (réglée à la main ou affinée pic par pic), largeur initiale tirée des fits de pics s'il y en
+a, sinon du réglage « Initial FWHM » ; intensités de départ calculées depuis la structure si elle
+est connue, égales sinon. Le panneau « Advanced » permet de fixer ou libérer chaque paramètre et de
+changer le nombre de cycles.
+
+**Résultats.** Rwp, Rp, Rexp, χ² ; par phase : maille ± σ, V ± σ, U, V, W, η ; table des raies
+(hkl, 2θ, d, I, FWHM), exportable en CSV. « Apply to crystal » copie la maille dans le cristal
+(annulable), comme en mode pic par pic.
+
+**Interface.**
+- Interrupteur **« Peaks | Le Bail »** à droite de la barre d'outils. Le mode est enregistré dans
+  le projet. Les fits de pics et les résultats Le Bail coexistent : chaque mode n'affiche que les
+  siens.
+- Panneau du bas en mode Le Bail : bouton Refine (Ctrl+F), profil, plage, ordre du fond, poids ;
+  liste des phases (cristaux cochés) avec, pour chacune, « inclure », « maille », « largeurs » ;
+  section « Advanced » repliée ; ligne de résultats (Rwp, χ², état).
+- Graphique : courbe calculée, fond, courbe de différence sous le profil, barres des raies par
+  phase (couleur du cristal), zones exclues grisées (glisser avec une touche pour en créer).
+- Calcul hors du thread de l'interface, avec progression et bouton d'arrêt.
+
+**Tâches.**
+- [ ] **T10.1 Modèle** (`ringo-cryst/src/lebail.rs`, fond de Tchebychev dans `ringo-core`) :
+  profil calculé et jacobien analytique pour plusieurs phases. Tests : jacobien contre différences
+  finies ; profil synthétique de référence.
+- [ ] **T10.2 Moteur** : boucle de Le Bail alternée avec Levenberg-Marquardt, stratégie par étapes,
+  critères d'arrêt, incertitudes, indicateurs R. Tests : profils synthétiques bruités (cubique une
+  phase ; deux phases avec recouvrements ; hexagonal ou orthorhombique) dont on retrouve les
+  paramètres dans leurs σ ; or du corpus (`gold_dioptas.xy`) dont la maille doit concorder avec la
+  maille affinée pic par pic. Référence GSAS-II/FullProf si l'utilisateur en fournit une.
+- [ ] **T10.3 Interface** : interrupteur de mode, panneau Le Bail, tâche de fond, résultats,
+  courbes calculée et de différence, barres des phases. Tests kittest : basculer, affiner,
+  appliquer la maille.
+- [ ] **T10.4 Compléments** : zones exclues, export CSV des raies, enregistrement dans le projet
+  (champs optionnels : les projets 1.0 s'ouvrent toujours), annulation.
+- [ ] **T10.5 Diffusion** : aide intégrée, guide, README, CI Windows, puis version **1.1.0**.
+
+Estimation : T10.1 + T10.2 ≈ 2 sessions, T10.3 ≈ 1 à 1,5, T10.4 + T10.5 ≈ 1.
+
+**Hors de la 1.1** (plus tard, peut-être) : Le Bail sur une série de profils ; asymétrie, modèle
+TCH, élargissements anisotropes ; fond par points ; contraintes entre phases ; Rietveld.
+
+**À confirmer avec l'utilisateur avant T10.2** : poids par défaut (1/y_obs proposé) ; une
+référence GSAS-II ou FullProf disponible pour les tests.
 
 ### Reporté à une version ultérieure
 Hors de la version en cours, sur décision de l'utilisateur (2026-12-18). À reprendre seulement à
@@ -275,12 +348,13 @@ structures, caler la maille à la main, ajuster les raies et affiner la maille a
 | 9 | Pondération des fits | **Poids uniformes** dans chaque fenêtre, erreurs recalées par le χ² réduit. Les intensités pyFAI/Dioptas sont normalisées, pas des comptages, et peuvent être négatives : pas de σ = √I. Une colonne σ fournie par un fichier est conservée pour un usage optionnel futur |
 | 10 | Fichier projet | **Données des profils incluses** dans le `.ringo` (comme les `.pdi` de PDIndexer) : le projet s'ouvre même si les `.xy` ont bougé ; le chemin d'origine est gardé pour information. Les fits sont stockés comme **résultats** (paramètres et erreurs), pas relancés à l'ouverture ; courbes et affinement de maille, entièrement déterminés par les fits, sont recalculés. JSON gzip, format versionné (une version plus récente est refusée) |
 | 11 | Pression | **Phase 7 (équations d'état, étalons, σ(P), panneau de pression) reportée** à une version ultérieure (décision de l'utilisateur, 2026-12-18) : pas nécessaire pour l'usage actuel. Son contenu est gardé dans « Reporté à une version ultérieure » (§3). La règle « jamais de décalage de zéro en 2θ » reste, pour la justesse des mailles |
-| 12 | Versions publiées | **1.0.0** le 2026-12-19. Version unique dans `[workspace.package]` du `Cargo.toml` racine. Une **version mineure ou majeure** (tag `vX.Y.0`) construit et publie sur la page Releases une AppImage Linux (compilée sous Ubuntu 22.04, glibc ≥ 2.35) et un `.exe` Windows autonome (runtime C statique, sans console) ; une version corrective (`vX.Y.Z`, Z > 0) ne publie rien. Le tag doit correspondre à la version du `Cargo.toml`. Icône : `crates/ringo-app/assets/` (fenêtre, `.exe`, AppImage). Exécutables non signés |
+| 12 | Versions publiées | **1.0.0** le 2026-12-19. Version unique dans `[workspace.package]` du `Cargo.toml` racine. Une **version mineure ou majeure** (tag `vX.Y.0`) construit et publie sur la page Releases une AppImage Linux (compilée sous AlmaLinux 8, glibc ≥ 2.28) et un `.exe` Windows autonome (runtime C statique, sans console) ; une version corrective (`vX.Y.Z`, Z > 0) ne publie rien. Le tag doit correspondre à la version du `Cargo.toml`. Icône : `crates/ringo-app/assets/` (fenêtre, `.exe`, AppImage). Exécutables non signés |
 | 13 | Nom | **Ringo** (décision de l'utilisateur, 2026-12-19, avant la 1.0) |
+| 14 | Le Bail | **Mode Le Bail multiphase** pour la 1.1 (décision de l'utilisateur, 2026-12-19), sur la branche `le-bail`. Interface simple (plus que FullProf) : interrupteur « Peaks / Le Bail », stratégie d'affinement automatique par étapes, réglages fins repliés. Première version : un profil à la fois, pseudo-Voigt avec largeur de Caglioti, fond de Tchebychev, pas de décalage de zéro. Le mode pic par pic reste le défaut. Plan : phase 10 |
 
 Autres décisions de périmètre : X synchrotron uniquement ; pas de prétraitement ni de soustraction
 de fond ; fits pic par pic comme PDIndexer ; **jamais de décalage de zéro en 2θ** ; EOS isothermes ;
-Le Bail / Rietveld peut-être plus tard.
+Le Bail en 1.1 (décision 14), Rietveld hors périmètre.
 
 ---
 
@@ -338,3 +412,4 @@ Le Bail / Rietveld peut-être plus tard.
 | 2026-12-19 | Revue avant la 1.0 | Relecture complète des quatre crates et du workflow de publication. **Corrigés** : (1) après un changement de groupe d'espace, « Reference » et « Last refined » gardaient des mailles de l'ancien groupe, refusées sans message, et V/V₀ restait relatif à l'ancienne référence : la référence devient la maille du nouveau groupe, la dernière maille affinée est oubliée (`SessionCrystal::change_group`, test) ; (2) un fit ou une série pouvait démarrer pendant l'ouverture d'un projet, et son résultat arrivait sur la nouvelle session avec les indices de l'ancienne : bloqués tant que le projet s'ouvre ou s'enregistre (test) ; (3) l'export CIF gardait l'indice du cristal pendant que le dialogue était ouvert : le CIF est écrit au moment de la demande (test) ; (4) un échec au démarrage (pas de pilote graphique, bureau à distance) restait invisible sans console (`.exe`, AppImage) : boîte de dialogue d'erreur ; (5) AppImage compilée sur Ubuntu 22.04 (glibc 2.35), donc inutilisable sur RHEL/AlmaLinux 8 et 9 : compilée dans un conteneur AlmaLinux 8 (glibc 2.28), vérifiée par le workflow ; actions d'artefacts en Node 24. Guide : dépannage (portail XDG pour les dialogues de fichiers sous Linux, pilote graphique). Rien d'autre trouvé : lecture `.xy`, conversions d'axes, solveur, fits, affinement, projets (indices validés à la lecture), séries, retraits de profils et de cristaux. Prochaine tâche : tag v1.0.0 à la demande de l'utilisateur |
 | 2026-12-19 | Retouches | Grille du graphique principal moins dense (lignes à partir de 25 px d'écart) et moins opaque (×0,5). Croix du panneau Fit placée dans une ligne de titre : sur un petit écran, la ligne de réglages la recouvrait (test `fit_panel_closes_on_a_small_screen`). AppImage : commande `file` ajoutée au conteneur AlmaLinux 8. |
 | 2026-12-19 | **Version 1.0.0 publiée** | Tag `v1.0.0` (c991c15) : https://github.com/AHilberer/Ringo/releases/tag/v1.0.0, avec `Ringo-1.0.0-x86_64.AppImage` et `Ringo-1.0.0-windows-x86_64.exe`. CI Linux et Windows vertes. Reste : phase 8 (T8.1 Phase Finder en premier), et ce qui est reporté (T6.2, phase 7). |
+| 2026-12-19 | Plan Le Bail | Branche `le-bail` créée. Plan d'attaque rédigé (phase 10, décision 14) : modèle, stratégie automatique, interface, tâches T10.1 à T10.5, tests. Décision 12 corrigée (AppImage sous AlmaLinux 8, glibc ≥ 2.28). Reste : confirmer les poids par défaut et une éventuelle référence GSAS-II/FullProf, puis T10.1. |

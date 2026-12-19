@@ -21,7 +21,9 @@ synchrotron déjà intégrés, affiner une maille** et, plus tard, en déduire l
 - Données : X synchrotron monochromatique, intégré, fichiers `.xy` (pyFAI, Dioptas), axe 2θ ou d.
   Pas de prétraitement (fond, lissage, Kα2…). Le fond n'existe que comme fond **local** dans le
   modèle de chaque pic.
-- Fits pic par pic, comme PDIndexer. Le Bail / Rietveld : peut-être plus tard, pas maintenant.
+- Fits pic par pic, comme PDIndexer : c'est le mode par défaut. Un mode **Le Bail** multiphase est
+  en cours pour la 1.1 (phase 10 de `PLAN.md`, branche `le-bail`) ; même règle, pas de décalage de
+  zéro. Rietveld : hors périmètre.
 - Comportement par défaut = celui de PDIndexer quand il est connu (ex. affinement de maille sur
   1/d² avec poids 1/sin²(2θ), voir `REFERENCE.md`) ; les améliorations sont des options.
 - Priorités : fit de maille, passage rapide d'une structure à l'autre, réglage manuel de la maille
