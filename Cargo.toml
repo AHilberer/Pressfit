@@ -48,5 +48,14 @@ all = { level = "warn", priority = -1 }
 
 # Tests compiled with optimisations: the Le Bail and fit tests are numerical and run several
 # times faster, for a slightly longer build.
+# Development builds optimised too: `cargo run` fits about 40 times faster than unoptimised
+# (1.15 s → 0.03 s for the gold chain). Dependencies (egui, wgpu, nalgebra) fully optimised: the
+# first build takes a few minutes, rebuilds after an edit stay a few seconds.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
 [profile.test]
 opt-level = 2
