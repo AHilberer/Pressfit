@@ -294,11 +294,13 @@ changer le nombre de cycles.
 - [x] **T10.1 Modèle** (`ringo-cryst/src/lebail.rs`, fond de Tchebychev dans `ringo-core`) :
   profil calculé et jacobien analytique pour plusieurs phases. Tests : jacobien contre différences
   finies ; profil synthétique de référence.
-- [ ] **T10.2 Moteur** : boucle de Le Bail alternée avec Levenberg-Marquardt, stratégie par étapes,
+- [x] **T10.2 Moteur** : boucle de Le Bail alternée avec Levenberg-Marquardt, stratégie par étapes,
   critères d'arrêt, incertitudes, indicateurs R. Tests : profils synthétiques bruités (cubique une
   phase ; deux phases avec recouvrements ; hexagonal ou orthorhombique) dont on retrouve les
   paramètres dans leurs σ ; or du corpus (`gold_dioptas.xy`) dont la maille doit concorder avec la
   maille affinée pic par pic. Référence GSAS-II/FullProf si l'utilisateur en fournit une.
+- [ ] **T10.2b Référence GSAS-II** : affiner `gold_dioptas.xy` dans GSAS-II avec le même modèle
+  et consigner les valeurs dans `REFERENCE.md` (installation de GSAS-II à faire approuver).
 - [ ] **T10.3 Interface** : interrupteur de mode, panneau Le Bail, tâche de fond, résultats,
   courbes calculée et de différence, barres des phases. Tests kittest : basculer, affiner,
   appliquer la maille.
@@ -417,3 +419,4 @@ Le Bail en 1.1 (décision 14), Rietveld hors périmètre.
 | 2026-12-19 | **Version 1.0.0 publiée** | Tag `v1.0.0` (c991c15) : https://github.com/AHilberer/Ringo/releases/tag/v1.0.0, avec `Ringo-1.0.0-x86_64.AppImage` et `Ringo-1.0.0-windows-x86_64.exe`. CI Linux et Windows vertes. Reste : phase 8 (T8.1 Phase Finder en premier), et ce qui est reporté (T6.2, phase 7). |
 | 2026-12-19 | Plan Le Bail | Branche `le-bail` créée. Plan d'attaque rédigé (phase 10, décision 14) : modèle, stratégie automatique, interface, tâches T10.1 à T10.5, tests. Décision 12 corrigée (AppImage sous AlmaLinux 8, glibc ≥ 2.28). Reste : confirmer les poids par défaut et une éventuelle référence GSAS-II/FullProf, puis T10.1. |
 | 2026-12-19 | T10.1 Modèle Le Bail | `ringo-core::chebyshev` (fond de Tchebychev, base orthogonale sur la plage) et `ringo-cryst::lebail` : `LeBailModel` (λ, fond, phases, fenêtre de ±20 FWHM par pic), `LeBailPhase` (maille contrainte, `PeakWidth` Caglioti U, V, W + η₀, η₁, familles de réflexions avec intensité propre, conservée quand la liste est régénérée), `LeBailParameter` (termes du fond, paramètres de maille libres, largeurs). Profil calculé, profil d'une famille seule (pour l'extraction), jacobien analytique (chaîne maille → d → 2θ, avec la dépendance de H et η en 2θ). H² ≤ 0 → profil NaN (pas rejeté par le solveur). Tests : polynômes explicites, position et aire d'un pic, troncature de fenêtre, symétrie des paramètres, somme des familles = modèle, jacobien contre différences finies sur trois phases (cubique, hexagonale, monoclinique). Reste : T10.2 (moteur : extraction, stratégie par étapes, poids 1/y_obs, incertitudes, R). |
+| 2026-12-19 | T10.2 Moteur Le Bail | `ringo-cryst::lebail` devient un dossier (`model.rs`, `refine.rs`). Extraction de Le Bail sous forme de rapport (un modèle juste reste inchangé, même pour un pic coupé par la fenêtre). `LeBailData` (points gardés, poids 1/σ², 1/y_obs avec plancher à la médiane de \|y_obs\|, ou uniformes), `LeBailStatistics` (Rwp, Rp, Rexp, χ²), `LeBailStage` (fond → mailles → W → U, V, η₀ → tout), `refine_le_bail` (cycles extraction + Levenberg-Marquardt, arrêt sur Rwp, progression et arrêt par rappel, paramètres fixés), `estimate_background`. Tests synthétiques bruités : une phase cubique, deux phases qui se recouvrent (Au + Re), une monoclinique : mailles retrouvées à 4σ près, χ² ≈ 1. Or réel : a = 3.97818 ± 0.00006 Å, Rwp ≈ 25 % : les raies n'ont pas de maille commune (200 : 3.9817 Å, 422 : 3.9742 Å ; contrainte non hydrostatique), détail dans `REFERENCE.md`. Installation de GSAS-II bloquée par le mode automatique : T10.2b en attente de l'accord de l'utilisateur. Reste : T10.2b, T10.3 (interface). |

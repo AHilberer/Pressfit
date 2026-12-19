@@ -282,7 +282,7 @@ pub struct LeBailModel {
 
 /// Position and shape of one peak at the current parameters, with the derivatives that the
 /// Jacobian needs.
-struct PeakGeometry {
+pub(super) struct PeakGeometry {
     /// Position 2θ (degrees).
     position: f64,
     /// ∂(2θ)/∂d (degrees per Å).
@@ -464,8 +464,75 @@ impl LeBailModel {
         }
     }
 
+    /// One Le Bail extraction: every intensity becomes what the observed profile gives it when
+    /// the overlap of the peaks is shared as the current model shares it,
+    ///
+    /// I_k ← I_k · Σᵢ Ω_ik rᵢ / Σᵢ Ω_ik,  rᵢ = (y_obs,i − Bᵢ) / (y_calc,i − Bᵢ),
+    ///
+    /// over the points of its window (the ratio form keeps a profile that matches the data
+    /// unchanged, even for a peak cut by the window or the edge of the data). Negative results
+    /// become zero; a family with no point, or a point where the peaks add up to nothing, is left
+    /// alone. Returns false (and changes nothing) if the calculated profile is not finite.
+    pub fn extract_intensities(&mut self, two_theta: &[f64], observed: &[f64]) -> bool {
+        assert_eq!(
+            observed.len(),
+            two_theta.len(),
+            "one observed value per point"
+        );
+        let mut calculated = vec![0.0; two_theta.len()];
+        self.calculate(two_theta, &mut calculated);
+        if calculated.iter().any(|value| !value.is_finite()) {
+            return false;
+        }
+        // Ratio of the observed to the calculated peak sum at each point (NaN where the peaks
+        // add up to nothing).
+        let ratio: Vec<f64> = two_theta
+            .iter()
+            .zip(observed)
+            .zip(&calculated)
+            .map(|((&x, &y_obs), &y_calc)| {
+                let background = self.background.value(x);
+                let peaks = y_calc - background;
+                if peaks.abs() > f64::MIN_POSITIVE * 1e10 {
+                    (y_obs - background) / peaks
+                } else {
+                    f64::NAN
+                }
+            })
+            .collect();
+        let mut updates = Vec::new();
+        for (phase_index, phase) in self.phases.iter().enumerate() {
+            for (reflection_index, family) in phase.reflections.iter().enumerate() {
+                let Ok(Some(geometry)) = self.geometry(phase, family.hkl) else {
+                    continue;
+                };
+                let peak = pseudo_voigt(&geometry, 1.0);
+                let (mut weighted, mut total) = (0.0, 0.0);
+                for i in self.window(&geometry, two_theta) {
+                    if ratio[i].is_finite() {
+                        let value = peak.value(two_theta[i]);
+                        weighted += value * ratio[i];
+                        total += value;
+                    }
+                }
+                if total > 0.0 {
+                    let intensity = (family.intensity * weighted / total).max(0.0);
+                    updates.push((phase_index, reflection_index, intensity));
+                }
+            }
+        }
+        for (phase, reflection, intensity) in updates {
+            self.phases[phase].reflections[reflection].intensity = intensity;
+        }
+        true
+    }
+
     /// Indices of the points within the peak window.
-    fn window(&self, geometry: &PeakGeometry, two_theta: &[f64]) -> std::ops::Range<usize> {
+    pub(super) fn window(
+        &self,
+        geometry: &PeakGeometry,
+        two_theta: &[f64],
+    ) -> std::ops::Range<usize> {
         let half = self.peak_window * geometry.fwhm;
         let start = two_theta.partition_point(|&x| x < geometry.position - half);
         let end = two_theta.partition_point(|&x| x <= geometry.position + half);
@@ -474,7 +541,11 @@ impl LeBailModel {
 
     /// Position and width of a reflection: `Ok(None)` if it is out of reach (d < λ/2),
     /// `Err(())` if its width is not defined.
-    fn geometry(&self, phase: &LeBailPhase, hkl: Hkl) -> Result<Option<PeakGeometry>, ()> {
+    pub(super) fn geometry(
+        &self,
+        phase: &LeBailPhase,
+        hkl: Hkl,
+    ) -> Result<Option<PeakGeometry>, ()> {
         let Ok((d, d_derivatives)) = phase.cell.d_spacing_and_derivatives(hkl) else {
             return Ok(None);
         };
@@ -596,7 +667,7 @@ impl LeBailModel {
     }
 }
 
-fn pseudo_voigt(geometry: &PeakGeometry, intensity: f64) -> Peak {
+pub(super) fn pseudo_voigt(geometry: &PeakGeometry, intensity: f64) -> Peak {
     let mut peak = Peak::new(
         PeakShape::PseudoVoigt,
         geometry.position,

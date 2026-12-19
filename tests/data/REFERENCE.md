@@ -104,6 +104,25 @@ Maille de départ a = 3.977 Å (réglage manuel), fits Ringo des 9 raies (régla
 puis affinement par défaut (1/sin²2θ) : **a = 3.976359 ± 0.000591 Å, V = 62.8719 ± 0.0280 Å³**,
 soit 0,55 σ sous PDIndexer. L'écart vient des positions des raies faibles ou larges (voir T4.3).
 
+### Ajustement Le Bail de l'or (T10.2)
+Même profil, plage 5,6 → 29,2°, a = 3.977 Å et FWHM = 0,03° au départ, fond de Tchebychev à 6
+termes, poids 1/y_obs (plancher : médiane de |y_obs|), stratégie complète :
+**a = 3.97818 ± 0.00006 Å, Rwp ≈ 24,6 %, χ²_réduit ≈ 8,7** (poids uniformes : a = 3.97800 Å ;
+départ à FWHM = 0,08° : même résultat). L'écart au pic par pic (+0,0015 Å) n'est pas une erreur du
+moteur, juste sur profils synthétiques : **les raies n'ont pas une maille commune**. Maille
+apparente de chaque raie, a(hkl) = d·√(h² + k² + l²), d'après les fits de pics de Ringo :
+
+| Raie | 111 | 200 | 220 | 311 | 222 | 400 | 331 | 420 | 422 |
+|---|---|---|---|---|---|---|---|---|---|
+| a(hkl) (Å) | 3.97755 | 3.98174 | 3.97835 | 3.97795 | 3.97705 | 3.97723 | 3.97587 | 3.97552 | 3.97418 |
+| FWHM (°) | 0.058 | 0.090 | 0.098 | 0.113 | 0.090 | 0.195 | 0.171 | 0.144 | 0.164 |
+
+Les raies h00 sont décalées vers les grands a et plus larges : contrainte non hydrostatique. Une
+maille unique et des largeurs de Caglioti isotropes ne peuvent pas suivre, d'où le Rwp élevé ; la
+valeur Le Bail dépend alors de la pondération des raies (le profil pèse surtout les raies fortes
+et larges, PDIndexer favorise les petits angles). Un modèle de largeurs anisotropes (Stephens) ou
+de déformation de réseau dépendant de hkl corrigerait cela ; hors de la 1.1.
+
 ### Encore à préciser (pour T7.2)
 - Paramètres exacts de Fratanduono21 pour Au dans PDIndexer (forme de l'EOS, V0 ou a0 utilisé) :
   à relever dans le manuel ou le code source de PDIndexer.

@@ -37,8 +37,9 @@ pub use database::{builtin_crystals, parse_crystal_list};
 pub use error::CrystError;
 pub use intensity::{AtomSite, IntensityCalculator, IntensityOptions};
 pub use lebail::{
-    DEFAULT_PEAK_WINDOW, LeBailModel, LeBailParameter, LeBailPhase, LeBailReflection, PeakWidth,
-    WidthParameter,
+    DEFAULT_PEAK_WINDOW, LeBailData, LeBailModel, LeBailOutcome, LeBailParameter, LeBailPhase,
+    LeBailProgress, LeBailReflection, LeBailSettings, LeBailStage, LeBailStatistics,
+    LeBailWeighting, PeakWidth, WidthParameter, estimate_background, refine_le_bail,
 };
 pub use record::{AtomRecord, CrystalRecord};
 pub use refine::{CellRefinement, ObservedLine, RefinedLine, RefinementWeighting, refine_cell};

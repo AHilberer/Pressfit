@@ -1,0 +1,13 @@
+//! Le Bail fits: whole-pattern model ([`model`]) and its refinement ([`refine`]).
+
+mod model;
+mod refine;
+
+pub use model::{
+    DEFAULT_PEAK_WINDOW, LeBailModel, LeBailParameter, LeBailPhase, LeBailReflection, PeakWidth,
+    WidthParameter,
+};
+pub use refine::{
+    LeBailData, LeBailOutcome, LeBailProgress, LeBailSettings, LeBailStage, LeBailStatistics,
+    LeBailWeighting, estimate_background, refine_le_bail,
+};
