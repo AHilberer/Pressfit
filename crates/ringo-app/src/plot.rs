@@ -221,6 +221,8 @@ pub struct PlotOutcome {
     pub hovered_line: Option<LineHit>,
     /// Line drag gesture of this frame.
     pub line_drag: Option<LineDragEvent>,
+    /// x range of the view drawn this frame.
+    pub view_x: Option<(f64, f64)>,
 }
 
 /// Margin around the data in the widest view, as a fraction of the data range (same as the
@@ -374,6 +376,8 @@ pub struct PlotContext<'a> {
     /// The left button grabs lines instead of drawing a zoom rectangle: the pointer was over a
     /// line of the active crystal at the previous frame, or a line is being dragged.
     pub line_mode: bool,
+    /// x range of a fit (plot axis units): the plot is greyed outside it.
+    pub fit_range: Option<(f64, f64)>,
 }
 
 /// Draws the plot filling `ui`.
@@ -495,6 +499,11 @@ pub fn show_plot(
     });
     let (pointer, reset_requested) = response.inner;
     outcome.reset_requested = reset_requested;
+    let view = response.transform.bounds();
+    outcome.view_x = Some((view.min()[0], view.max()[0]));
+    if let Some(range) = context.fit_range {
+        shade_outside(ui, &response.transform, range);
+    }
     let bars = crystal_bars(context, &response.transform, &mut outcome.skipped);
     draw_bars(ui, &response.transform, &bars, settings);
     line_interaction(ui, &response, context, &bars, &mut outcome);
@@ -509,6 +518,41 @@ pub fn show_plot(
         });
     }
     outcome
+}
+
+/// Opacity (0–255) of the veil over the plot outside a fit range.
+const OUTSIDE_VEIL: u8 = 190;
+
+/// Greys the plot outside `[low, high]` (x, plot units) and marks the two limits.
+fn shade_outside(ui: &egui::Ui, transform: &PlotTransform, (low, high): (f64, f64)) {
+    let frame = *transform.frame();
+    let painter = ui.painter().with_clip_rect(frame);
+    let to_screen = |x: f64| transform.position_from_point_x(x);
+    let (a, b) = (to_screen(low), to_screen(high));
+    let (left, right) = (a.min(b), a.max(b));
+    // A veil of the panel colour over the data: outside the window everything is faded.
+    let panel = ui.visuals().panel_fill;
+    let shade = Color32::from_rgba_unmultiplied(panel.r(), panel.g(), panel.b(), OUTSIDE_VEIL);
+    let limit = egui::Stroke::new(1.0, ui.visuals().weak_text_color());
+    if left > frame.left() {
+        painter.rect_filled(
+            egui::Rect::from_x_y_ranges(frame.left()..=left.min(frame.right()), frame.y_range()),
+            0.0,
+            shade,
+        );
+    }
+    if right < frame.right() {
+        painter.rect_filled(
+            egui::Rect::from_x_y_ranges(right.max(frame.left())..=frame.right(), frame.y_range()),
+            0.0,
+            shade,
+        );
+    }
+    for x in [left, right] {
+        if (frame.left()..=frame.right()).contains(&x) {
+            painter.vline(x, frame.y_range(), limit);
+        }
+    }
 }
 
 /// Colour of the fitted curves: the text colour, which contrasts with both themes.

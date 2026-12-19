@@ -35,6 +35,8 @@ pub struct LeBailUiSettings {
     pub refine_widths: bool,
     /// One set of widths for every phase (instrumental widths).
     pub shared_widths: bool,
+    /// 2θ range of the fit (degrees); the whole profile when `None`.
+    pub range: Option<(f64, f64)>,
 }
 
 impl Default for LeBailUiSettings {
@@ -46,6 +48,7 @@ impl Default for LeBailUiSettings {
             refine_cells: true,
             refine_widths: true,
             shared_widths: false,
+            range: None,
         }
     }
 }
@@ -168,8 +171,15 @@ fn refine(
             .total_cmp(&two_theta[j].unwrap_or(0.0))
     });
     order.dedup_by(|j, i| two_theta[*i] == two_theta[*j]);
+    if let Some((low, high)) = input.settings.range {
+        order.retain(|&i| two_theta[i].is_some_and(|t| (low..=high).contains(&t)));
+    }
     if order.len() < 10 {
-        return Err("Too few points on the 2θ axis".to_owned());
+        return Err(if input.settings.range.is_some() {
+            "Too few points in the 2θ range".to_owned()
+        } else {
+            "Too few points on the 2θ axis".to_owned()
+        });
     }
     let x: Vec<f64> = order.iter().map(|&i| two_theta[i].unwrap_or(0.0)).collect();
     let y: Vec<f64> = order.iter().map(|&i| input.y[i]).collect();
@@ -322,6 +332,64 @@ pub struct LeBailPanelState<'a> {
     pub progress: Option<LeBailProgress>,
     /// Names of the visible crystals: the phases of the next refinement.
     pub phases: Vec<&'a str>,
+    /// 2θ range (degrees) of the plot view and of the selected profile.
+    pub view: Option<(f64, f64)>,
+    pub profile: Option<(f64, f64)>,
+}
+
+/// "Range" group: the whole profile, or a 2θ window set by hand or from the plot view.
+fn range_controls(ui: &mut egui::Ui, range: &mut Option<(f64, f64)>, state: &LeBailPanelState<'_>) {
+    // Kept together when the row wraps.
+    ui.horizontal(|ui| {
+        let mut restricted = range.is_some();
+        if ui
+            .checkbox(&mut restricted, "2θ range")
+            .on_hover_text(
+                "Fit only this 2θ window (the background is a polynomial over the window). \
+                 Otherwise the whole profile",
+            )
+            .changed()
+        {
+            *range = if restricted {
+                state.view.or(state.profile)
+            } else {
+                None
+            };
+        }
+        let Some((low, high)) = range.as_mut() else {
+            ui.weak("whole profile");
+            return;
+        };
+        let speed = ((*high - *low).abs() * 0.002).max(1e-3);
+        ui.add(
+            egui::DragValue::new(low)
+                .speed(speed)
+                .range(0.0..=180.0)
+                .max_decimals(3)
+                .suffix("°"),
+        )
+        .on_hover_text("Start of the window (2θ)");
+        ui.label("–");
+        ui.add(
+            egui::DragValue::new(high)
+                .speed(speed)
+                .range(0.0..=180.0)
+                .max_decimals(3)
+                .suffix("°"),
+        )
+        .on_hover_text("End of the window (2θ)");
+        if *low > *high {
+            std::mem::swap(low, high);
+        }
+        if ui
+            .add_enabled(state.view.is_some(), egui::Button::new("From view"))
+            .on_hover_text("Take the 2θ range shown on the plot")
+            .clicked()
+            && let Some(view) = state.view
+        {
+            *range = Some(view);
+        }
+    });
 }
 
 /// Settings rows and results.
@@ -385,6 +453,8 @@ pub fn le_bail_panel(
     // Options on their own row, below the button and the status.
     ui.horizontal_wrapped(|ui| {
         ui.add_enabled_ui(!state.running, |ui| {
+            range_controls(ui, &mut settings.range, state);
+            ui.separator();
             let label = ui.label("Background terms").id;
             ui.add(egui::DragValue::new(&mut settings.background_terms).range(1..=20))
                 .labelled_by(label)
@@ -590,5 +660,54 @@ mod tests {
         assert_eq!(on_d.curves[0].x.len(), d.len());
         assert!(on_d.curves[0].x.iter().all(|x| d.contains(x)));
         assert!(on_two_theta.text().unwrap().starts_with("Rwp\t"));
+    }
+
+    #[test]
+    fn a_range_restricts_the_fit() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/data/xy/gold_dioptas.xy"
+        );
+        let profile = ringo_io::read_xy(path).unwrap();
+        let wavelength = profile.wavelength().unwrap();
+        let group = ringo_cryst::SpaceGroup::from_symbol("Fm-3m").unwrap();
+        let gold = Crystal::new("Au", group, UnitCell::cubic(3.977).unwrap(), Vec::new()).unwrap();
+        let input = |range| LeBailInput {
+            profile: 0,
+            x: profile.x().to_vec(),
+            y: profile.y().to_vec(),
+            sigma: None,
+            axis: Axis::TwoTheta,
+            wavelength,
+            phases: vec![PhaseInput {
+                crystal: 0,
+                name: "Au".to_owned(),
+                crystal_data: gold.clone(),
+            }],
+            settings: LeBailUiSettings {
+                range,
+                ..LeBailUiSettings::default()
+            },
+        };
+        // Lines 111 to 311 only.
+        let (low, high) = (8.0, 13.0);
+        let session = run(input(Some((low, high))), |_| true);
+        let outcome = session.result.as_ref().unwrap();
+        assert_eq!(
+            outcome.model.background.range(),
+            (session.curves[0].x[0], *session.curves[0].x.last().unwrap())
+        );
+        assert!(session.curves[0].x.iter().all(|x| (low..=high).contains(x)));
+        let inside = profile
+            .x()
+            .iter()
+            .filter(|x| (low..=high).contains(*x))
+            .count();
+        assert_eq!(session.curves[0].x.len(), inside);
+        assert_eq!(outcome.statistics.points, inside);
+        assert!((3.9742..3.9817).contains(&outcome.model.phases[0].cell().a()));
+        // A window with almost no point.
+        let empty = run(input(Some((8.0, 8.01))), |_| true);
+        assert_eq!(empty.result.unwrap_err(), "Too few points in the 2θ range");
     }
 }

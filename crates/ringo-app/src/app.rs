@@ -115,6 +115,8 @@ pub struct RingoApp {
     drawn_axis: Option<Axis>,
     /// Pointer position over the plot at the previous frame: (x on the plot axis, intensity).
     pointer: Option<(f64, f64)>,
+    /// x range of the plot view at the last frame (plot axis units).
+    view_x: Option<(f64, f64)>,
     /// Visible profiles that could not be drawn at the previous frame, with the reason.
     skipped: Vec<String>,
     show_profiles: bool,
@@ -203,6 +205,7 @@ impl RingoApp {
             plot: PlotSettings::default(),
             drawn_axis: None,
             pointer: None,
+            view_x: None,
             skipped: Vec::new(),
             show_profiles: true,
             show_inspector: true,
@@ -1757,6 +1760,8 @@ impl RingoApp {
                     .filter(|c| c.visible)
                     .map(|c| c.crystal.name.as_str())
                     .collect(),
+                view: self.view_two_theta(),
+                profile: self.profile_two_theta(),
             };
             let action = crate::lebail::le_bail_panel(
                 ui,
@@ -1840,6 +1845,53 @@ impl RingoApp {
 
     /// Wavelength used to convert the cursor position: the selected profile's, else the first
     /// known one.
+    /// 2θ range (degrees) of the plot view, inside the selected profile, with its wavelength.
+    fn view_two_theta(&self) -> Option<(f64, f64)> {
+        let (low, high) = self.plot_to_two_theta(self.view_x?)?;
+        let (first, last) = self.profile_two_theta()?;
+        let (low, high) = (low.max(first), high.min(last));
+        (low < high).then_some((low, high))
+    }
+
+    /// 2θ range (degrees) of the selected profile.
+    fn profile_two_theta(&self) -> Option<(f64, f64)> {
+        let profile = self.selected_profile()?;
+        let wavelength = profile.wavelength()?;
+        let (first, last) = profile.x_range();
+        let to = |x| convert(x, profile.axis(), Axis::TwoTheta, Some(wavelength)).ok();
+        let (a, b) = (to(first)?, to(last)?);
+        Some((a.min(b), a.max(b)))
+    }
+
+    /// Plot axis range to 2θ (degrees), with the wavelength of the selected profile.
+    fn plot_to_two_theta(&self, (a, b): (f64, f64)) -> Option<(f64, f64)> {
+        let wavelength = self.selected_profile()?.wavelength()?;
+        // Beyond the physical range (d below λ/2, q above 4π/λ) the view still maps to 180°.
+        let to = |x: f64| {
+            convert(x, self.plot.axis, Axis::TwoTheta, Some(wavelength))
+                .ok()
+                .filter(|t| t.is_finite())
+        };
+        let (a, b) = match self.plot.axis {
+            Axis::TwoTheta => (a, b),
+            Axis::DSpacing => (a.max(wavelength / 2.0), b.max(wavelength / 2.0)),
+            Axis::Q => {
+                let top = 4.0 * std::f64::consts::PI / wavelength;
+                (a.clamp(0.0, top), b.clamp(0.0, top))
+            }
+        };
+        let (a, b) = (to(a)?, to(b)?);
+        Some((a.min(b).max(0.0), a.max(b).min(180.0)))
+    }
+
+    /// 2θ range (degrees) to the plot axis, with the wavelength of the selected profile.
+    fn two_theta_to_plot(&self, (a, b): (f64, f64)) -> Option<(f64, f64)> {
+        let wavelength = self.selected_profile()?.wavelength()?;
+        let to = |x| convert(x, Axis::TwoTheta, self.plot.axis, Some(wavelength)).ok();
+        let (a, b) = (to(a)?, to(b)?);
+        Some((a.min(b), a.max(b)))
+    }
+
     fn readout_wavelength(&self) -> Option<f64> {
         self.selected_profile()
             .and_then(Profile::wavelength)
@@ -2663,12 +2715,20 @@ impl RingoApp {
             self.pressed_on_line = false;
         }
         let line_mode = self.line_drag.is_some() || self.pressed_on_line || over_line;
+        let fit_range = if self.fit_mode == FitMode::LeBail && self.show_fit_panel {
+            self.le_bail_settings
+                .range
+                .and_then(|range| self.two_theta_to_plot(range))
+        } else {
+            None
+        };
         let context = PlotContext {
             settings: &self.plot,
             overlays: &overlays,
             wavelength,
             reset,
             line_mode,
+            fit_range,
         };
         let outcome = plot::show_plot(ui, &entries, &context);
         drop(overlays);
@@ -2684,6 +2744,7 @@ impl RingoApp {
             ui.ctx().request_repaint();
         }
         self.pointer = outcome.pointer_x.zip(outcome.pointer_y);
+        self.view_x = outcome.view_x;
         self.skipped = outcome
             .skipped
             .into_iter()
@@ -3366,6 +3427,17 @@ mod tests {
         harness.get_by_label("Le Bail").click();
         harness.run();
         assert!(harness.state().fit_mode == FitMode::LeBail && harness.state().show_fit_panel);
+        // The 2θ range starts from the view (the whole profile here), and can be cleared.
+        assert_eq!(harness.state().le_bail_settings.range, None);
+        harness.get_by_label("2θ range").click();
+        harness.run();
+        let profile = harness.state().profile_two_theta().unwrap();
+        let range = harness.state().le_bail_settings.range.unwrap();
+        assert!(range.0 >= profile.0 && range.1 <= profile.1 && range.0 < range.1);
+        assert!((range.0 - profile.0).abs() < 1e-9 && (range.1 - profile.1).abs() < 1e-9);
+        harness.get_by_label("2θ range").click();
+        harness.run();
+        assert_eq!(harness.state().le_bail_settings.range, None);
         // The button's label ends with its shortcut.
         let refine = format!("Refine {}", harness.ctx.format_shortcut(&fitting::FIT));
         harness
