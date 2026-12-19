@@ -401,9 +401,10 @@ pub fn parameter_step(cell: &UnitCell, parameter: CellParameter, coarse: bool) -
 pub fn cell_editor(ui: &mut egui::Ui, crystal: &Crystal, id: &str) -> Option<UnitCell> {
     let mut changed = None;
     let cell = *crystal.cell();
+    // Row spacing of the surrounding ui (the Inspector is denser than the structure editor).
     egui::Grid::new(id)
         .num_columns(2)
-        .spacing([12.0, 4.0])
+        .spacing([12.0, ui.spacing().item_spacing.y.min(4.0)])
         .show(ui, |ui| {
             for parameter in CellParameter::ALL {
                 let name = ui.label(parameter.label()).id;

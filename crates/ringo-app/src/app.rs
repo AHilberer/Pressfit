@@ -2534,12 +2534,16 @@ impl RingoApp {
     fn inspector_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("Inspector");
         ui.separator();
+        // Denser than the rest of the window: many short rows.
+        ui.spacing_mut().item_spacing.y = INSPECTOR_ROW_SPACING;
+        ui.spacing_mut().button_padding.y = 1.0;
+        ui.spacing_mut().interact_size.y = 16.0;
         egui::ScrollArea::vertical().show(ui, |ui| {
             if self.active_crystal.is_some() {
                 egui::CollapsingHeader::new(RichText::new("Crystal").strong())
                     .default_open(true)
                     .show(ui, |ui| self.crystal_inspector(ui));
-                ui.add_space(6.0);
+                ui.add_space(4.0);
             }
             egui::CollapsingHeader::new(RichText::new("Profile").strong())
                 .default_open(true)
@@ -2566,11 +2570,9 @@ impl RingoApp {
             crystal.group(),
             crystal.group().crystal_system()
         ));
-        ui.add_space(4.0);
         if let Some(cell) = crystals::cell_editor(ui, crystal, "active_cell") {
             let _ = session.set_cell(cell);
         }
-        ui.add_space(4.0);
         let volume = session.crystal.cell().volume();
         ui.label(format!("V = {volume:.4} Å³"));
         ui.horizontal(|ui| {
@@ -2654,6 +2656,7 @@ impl RingoApp {
         };
         egui::Grid::new("profile_details")
             .num_columns(2)
+            .spacing([12.0, INSPECTOR_ROW_SPACING])
             .striped(true)
             .show(ui, |ui| {
                 let (first, last) = profile.x_range();
@@ -2685,7 +2688,7 @@ impl RingoApp {
                 }
             });
         if let Some(path) = profile.path() {
-            ui.add_space(6.0);
+            ui.add_space(2.0);
             ui.weak(path.display().to_string());
         }
     }
@@ -2914,6 +2917,9 @@ fn file_name(path: &Path) -> String {
 
 /// Vertical gap between the rows of the profile and crystal lists (points).
 const LIST_ROW_SPACING: f32 = 0.0;
+
+/// Vertical space between the rows of the Inspector.
+const INSPECTOR_ROW_SPACING: f32 = 2.0;
 
 /// Colour indicator of a list row, drawn as a `bar` of the given size. A click opens a popup
 /// to change the colour: the `presets` of the palette, then a full picker.
