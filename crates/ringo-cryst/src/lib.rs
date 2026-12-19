@@ -1,7 +1,7 @@
 //! Ringo crystallography.
 //!
 //! Unit cells, space groups and the cell-parameter constraints they impose, reflection lists and
-//! relative X-ray intensities, crystals with CIF import/export and the built-in crystal database.
+//! relative X-ray intensities, the whole-pattern model of Le Bail fits, crystals with CIF import/export and the built-in crystal database.
 //!
 //! The space-group tables and the symmetry arithmetic come from PhaseSmith
 //! (`phasesmith-crystallography` and `phasesmith-io`, MIT licence, by Clemens Prescher), which
@@ -19,6 +19,7 @@ mod crystal;
 mod database;
 mod error;
 mod intensity;
+mod lebail;
 mod record;
 mod refine;
 mod reflections;
@@ -35,6 +36,10 @@ pub use crystal::Crystal;
 pub use database::{builtin_crystals, parse_crystal_list};
 pub use error::CrystError;
 pub use intensity::{AtomSite, IntensityCalculator, IntensityOptions};
+pub use lebail::{
+    DEFAULT_PEAK_WINDOW, LeBailModel, LeBailParameter, LeBailPhase, LeBailReflection, PeakWidth,
+    WidthParameter,
+};
 pub use record::{AtomRecord, CrystalRecord};
 pub use refine::{CellRefinement, ObservedLine, RefinedLine, RefinementWeighting, refine_cell};
 pub use reflections::{

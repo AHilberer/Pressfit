@@ -1,11 +1,12 @@
 //! Ringo scientific core.
 //!
 //! Holds the numerical core that does not depend on the user interface: diffraction profiles,
-//! axis conversions (2θ, d, q), peak profile functions, peak fitting and the least-squares
+//! axis conversions (2θ, d, q), peak profile functions, the Chebyshev background of whole-pattern fits, peak fitting and the least-squares
 //! solver (also used by the cell refinement of `ringo-cryst`). Must stay free of any GUI
 //! dependency.
 
 pub mod axis;
+pub mod chebyshev;
 pub mod dual;
 pub mod fit;
 pub mod peak;
@@ -13,6 +14,7 @@ pub mod peakfit;
 pub mod profile;
 
 pub use axis::AxisError;
+pub use chebyshev::ChebyshevBackground;
 pub use fit::{FitError, FitOptions, FitOutcome, LeastSquares, levenberg_marquardt};
 pub use peak::{Background, BackgroundKind, Peak, PeakParameter, PeakShape};
 pub use peakfit::{FittedPeak, PeakFitError, PeakFitSettings, fit_peaks};

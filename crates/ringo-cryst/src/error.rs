@@ -61,6 +61,9 @@ pub enum CrystError {
     /// The cell refinement could not be done.
     #[error("cell refinement: {0}")]
     Refinement(String),
+    /// A Le Bail model has no such parameter (phase or term out of range, tied cell parameter).
+    #[error("Le Bail model: no parameter {0}")]
+    NoSuchParameter(String),
     /// Unexpected failure inside the symmetry backend.
     #[error("symmetry backend error: {0}")]
     Backend(String),
