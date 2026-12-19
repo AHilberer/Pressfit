@@ -227,6 +227,16 @@ pub struct PlotOutcome {
 /// automatic view of `egui_plot`).
 const VIEW_MARGIN: f64 = 0.05;
 
+/// Grid lines closer than the start (points) are hidden; they are fully drawn from the end on.
+/// egui_plot starts at 8 points, too dense behind a diffraction profile.
+/// Opacity of the grid lines relative to the text colour (egui_plot uses the text colour).
+const GRID_OPACITY: f32 = 0.5;
+
+const GRID_SPACING: egui::Rangef = egui::Rangef {
+    min: 25.0,
+    max: 300.0,
+};
+
 /// Keeps the view range `[low, high]` inside `[limit_low, limit_high]`: a view wider than the
 /// limit becomes the limit, a view sticking out on one side is shifted back inside.
 pub fn clamp_range(low: f64, high: f64, limit_low: f64, limit_high: f64) -> (f64, f64) {
@@ -462,6 +472,8 @@ pub fn show_plot(
         Plot::new("profile_plot")
             .x_axis_label(settings.axis.label())
             .y_axis_label(y_label)
+            .grid_spacing(GRID_SPACING)
+            .grid_color(ui.visuals().text_color().gamma_multiply(GRID_OPACITY))
             .label_formatter(move |hover| hover_label(hover, log_scale)),
     );
     if context.line_mode {
