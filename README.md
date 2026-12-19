@@ -15,6 +15,18 @@ with egui; tested on Linux and Windows.
 **Documentation:** [user guide](docs/user-guide.md); in the application, Help ▸ Pressfit Help
 (F1).
 
+## Download
+
+Each new minor version (1.0, 1.1, …) is published on the
+[Releases](https://github.com/AHilberer/Pressfit/releases) page with two files:
+
+- **Linux**: `Pressfit-<version>-x86_64.AppImage`. Make it executable
+  (`chmod +x Pressfit-*.AppImage`) and run it. Needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12,
+  Fedora 36 and later).
+- **Windows**: `Pressfit-<version>-windows-x86_64.exe`, a single executable with nothing to
+  install. Windows SmartScreen may warn on first start, as the file is not signed: "More info" ▸
+  "Run anyway".
+
 ## Build and run
 
 Requires a Rust toolchain from [rustup](https://rustup.rs); `rust-toolchain.toml` selects

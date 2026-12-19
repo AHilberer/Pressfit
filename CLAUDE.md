@@ -69,5 +69,7 @@ Les trois premières doivent passer avant chaque commit. La CI (GitHub Actions) 
 vérifications **sous Linux seulement** à chaque push sur `main` qui touche le code (les `.md` seuls
 ne la déclenchent pas). Windows est lent (~11 min, minutes comptées double) : il ne tourne qu'à la
 demande (`gh workflow run ci.yml`) et sur les tags de version `v*`. Le lancer avant une diffusion
-ou après un changement qui touche aux fichiers, chemins ou fenêtres. Messages de commit en anglais,
-terminés par la ligne `Co-Authored-By` demandée par le système.
+ou après un changement qui touche aux fichiers, chemins ou fenêtres. Publier une version : monter
+`version` dans `[workspace.package]`, commiter, puis pousser le tag `vX.Y.Z` ; les tags `vX.Y.0`
+déclenchent `release.yml` (AppImage + `.exe` sur la page Releases), les versions correctives non.
+Messages de commit en anglais, terminés par la ligne `Co-Authored-By` demandée par le système.

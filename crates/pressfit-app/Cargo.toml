@@ -28,6 +28,9 @@ anyhow.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 winit.workspace = true
 
+[target.'cfg(windows)'.build-dependencies]
+winresource.workspace = true
+
 [dev-dependencies]
 approx.workspace = true
 egui_kittest = { workspace = true, features = ["wgpu", "snapshot"] }

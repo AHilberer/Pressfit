@@ -234,8 +234,9 @@ Légende : **Livrable** = ce qui doit exister à la fin ; **Validation** = comme
   fois les fits simples en service.
 
 ### Phase 9 — Distribution
-- [ ] **T9.1** Paquets : AppImage (Linux) et MSI ou installateur NSIS (Windows) via `cargo-dist`
-  ou `cargo-packager`.
+- [x] **T9.1** Paquets : AppImage (Linux) et exécutable Windows autonome, construits et publiés
+  par GitHub Actions (`release.yml`) à chaque version mineure ou majeure (décision 12). Pas
+  d'installateur MSI/NSIS ni de `cargo-dist` : un seul fichier par plateforme suffit.
 - [x] **T9.2** Documentation utilisateur : guide en Markdown (`docs/user-guide.md`) et README.
   Pas de mdBook ni de guide de migration depuis PDIndexer (décision de l'utilisateur,
   2026-12-18 : documentation sobre, peu de références à PDIndexer).
@@ -273,6 +274,7 @@ structures, caler la maille à la main, ajuster les raies et affiner la maille a
 | 8 | Diffusion du code | **Dépôt privé** |
 | 9 | Pondération des fits | **Poids uniformes** dans chaque fenêtre, erreurs recalées par le χ² réduit. Les intensités pyFAI/Dioptas sont normalisées, pas des comptages, et peuvent être négatives : pas de σ = √I. Une colonne σ fournie par un fichier est conservée pour un usage optionnel futur |
 | 10 | Fichier projet | **Données des profils incluses** dans le `.pfit` (comme les `.pdi` de PDIndexer) : le projet s'ouvre même si les `.xy` ont bougé ; le chemin d'origine est gardé pour information. Les fits sont stockés comme **résultats** (paramètres et erreurs), pas relancés à l'ouverture ; courbes et affinement de maille, entièrement déterminés par les fits, sont recalculés. JSON gzip, format versionné (une version plus récente est refusée) |
+| 12 | Versions publiées | **1.0.0** le 2026-12-19. Version unique dans `[workspace.package]` du `Cargo.toml` racine. Une **version mineure ou majeure** (tag `vX.Y.0`) construit et publie sur la page Releases une AppImage Linux (compilée sous Ubuntu 22.04, glibc ≥ 2.35) et un `.exe` Windows autonome (runtime C statique, sans console) ; une version corrective (`vX.Y.Z`, Z > 0) ne publie rien. Le tag doit correspondre à la version du `Cargo.toml`. Icône : `crates/pressfit-app/assets/` (fenêtre, `.exe`, AppImage). Exécutables non signés |
 | 11 | Pression | **Phase 7 (équations d'état, étalons, σ(P), panneau de pression) reportée** à une version ultérieure (décision de l'utilisateur, 2026-12-18) : pas nécessaire pour l'usage actuel. Son contenu est gardé dans « Reporté à une version ultérieure » (§3). La règle « jamais de décalage de zéro en 2θ » reste, pour la justesse des mailles |
 
 Autres décisions de périmètre : X synchrotron uniquement ; pas de prétraitement ni de soustraction
@@ -329,3 +331,4 @@ Le Bail / Rietveld peut-être plus tard.
 | 2026-12-18 | Retouche | Export CSV et bouton Copy du tableau de fit : seulement les raies fittées (une raie fittée puis décochée reste, avec Checked = false). Tous les fichiers CSV (fit, série, profil) et le texte copié sont en ASCII : `pressfit_io::to_ascii` écrit les symboles en toutes lettres (sigma, 2theta (deg), A^3, A^-1), retire les accents, remplace le reste par « _ ». Guide et aide mis à jour. Prochaine tâche : T9.1 ou phase 8, au choix de l'utilisateur |
 | 2026-12-18 | Retouche | Bouton « Copy fitted cell » à côté d'« Apply to crystal » : copie les paramètres libres et V avec leurs erreurs (1σ), deux lignes séparées par des tabulations (noms puis valeurs), en ASCII et pleine précision, mêmes noms de colonnes que l'export de série. Prochaine tâche : T9.1 ou phase 8, au choix de l'utilisateur |
 | 2026-12-19 | Retouche | Couleurs des profils et des cristaux modifiables : un clic sur la barre de couleur d'une ligne ouvre une fenêtre surgissante (palette de la liste, puis sélecteur complet). Chaque changement est une étape d'annulation et est enregistré dans le projet. Guide mis à jour. Test : clic sur la barre puis sur une couleur prédéfinie, dans les deux listes. Prochaine tâche : T9.1 ou phase 8, au choix de l'utilisateur |
+| 2026-12-19 | T9.1 | Version 1.0.0. Workflow `release.yml` : sur un tag `vX.Y.0`, vérifie que le tag correspond au `Cargo.toml`, construit l'AppImage (Ubuntu 22.04, `appimagetool`) et le `.exe` Windows (runtime C statique, pas de console, icône intégrée par `build.rs` + `winresource`), puis crée la release avec notes générées. Lancé à la main, il construit les fichiers sans publier. Icône de l'application (profil à trois pics, barres de raies). README : section Download. Le dépôt est privé (décision 8) : la page Releases n'est visible que des personnes qui ont accès au dépôt. Prochaine tâche : phase 8, au choix de l'utilisateur |

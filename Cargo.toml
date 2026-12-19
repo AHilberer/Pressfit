@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
@@ -36,6 +36,8 @@ flate2 = "1"
 winit = { version = "0.30", default-features = false, features = ["x11"] }
 egui_kittest = "0.38"
 egui_system_font_provider = "0.38"
+# Windows executable icon (build script, Windows hosts only).
+winresource = "0.1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [workspace.lints.rust]

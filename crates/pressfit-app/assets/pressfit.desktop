@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Pressfit
+Comment=Peak fitting and cell refinement for synchrotron X-ray diffraction
+Exec=pressfit %F
+Icon=pressfit
+Terminal=false
+Categories=Education;Science;Physics;

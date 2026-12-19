@@ -7,6 +7,9 @@
 //! not support dropping files on native Wayland windows. Set `PRESSFIT_WAYLAND=1` to use native
 //! Wayland anyway (sharper with fractional scaling, but no drag and drop).
 
+// Release builds on Windows open no console window next to the application.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod app;
 mod batch;
 mod crystals;
@@ -31,7 +34,11 @@ fn main() -> anyhow::Result<()> {
             .with_title("Pressfit")
             .with_app_id("pressfit")
             .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([800.0, 500.0]),
+            .with_min_inner_size([800.0, 500.0])
+            .with_icon(
+                eframe::icon_data::from_png_bytes(include_bytes!("../assets/pressfit.png"))
+                    .unwrap_or_default(),
+            ),
         ..Default::default()
     };
     #[cfg(target_os = "linux")]
