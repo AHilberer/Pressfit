@@ -21,8 +21,8 @@ Each new minor version (1.0, 1.1, …) is published on the
 [Releases](https://github.com/AHilberer/Ringo/releases) page with two files:
 
 - **Linux**: `Ringo-<version>-x86_64.AppImage`. Make it executable
-  (`chmod +x Ringo-*.AppImage`) and run it. Needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12,
-  Fedora 36 and later).
+  (`chmod +x Ringo-*.AppImage`) and run it. Needs glibc 2.28 or newer (RHEL/AlmaLinux 8,
+  Ubuntu 20.04, Debian 10 and later).
 - **Windows**: `Ringo-<version>-windows-x86_64.exe`, a single executable with nothing to
   install. Windows SmartScreen may warn on first start, as the file is not signed: "More info" ▸
   "Run anyway".

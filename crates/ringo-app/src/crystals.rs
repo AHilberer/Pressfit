@@ -139,6 +139,18 @@ impl SessionCrystal {
         self.crystal.set_cell(cell)
     }
 
+    /// Changes the space group, keeping the cell made to obey it. The reference and last
+    /// refined cells had the symmetry of the former group: the reference becomes the new cell
+    /// and the last refined cell is forgotten, so that both buttons give a valid cell.
+    pub fn change_group(&mut self, group: SpaceGroup) -> Result<(), CrystError> {
+        change_group(&mut self.crystal, group)?;
+        self.reference = *self.crystal.cell();
+        self.last_refined = None;
+        // A failure here would come from the backend; keep the previous generator then.
+        let _ = self.rebuild();
+        Ok(())
+    }
+
     /// V / V0, V0 being the volume of the reference cell.
     pub fn compression(&self) -> f64 {
         self.crystal.cell().volume() / self.reference.volume()
@@ -594,11 +606,11 @@ impl StructureEditor {
             group_choice = Some(*group);
         }
         if let Some(group) = group_choice {
-            match change_group(&mut session.crystal, group) {
+            match session.change_group(group) {
                 Ok(()) => {
                     self.group_error = None;
                     self.group_text = session.crystal.group().name();
-                    structure_changed = true;
+                    changed = true;
                 }
                 Err(error) => self.group_error = Some(error.to_string()),
             }
@@ -716,6 +728,25 @@ mod tests {
         let library = ringo_cryst::builtin_crystals().unwrap();
         let au = library.into_iter().find(|c| c.name == "Au").unwrap();
         SessionCrystal::new(au, CRYSTAL_PALETTE[0]).unwrap()
+    }
+
+    /// After a change of space group, "Reference" and "Last refined" give cells of the new
+    /// group: they used to keep cells of the former one, which the crystal then refused.
+    #[test]
+    fn changing_the_group_resets_the_reference_cells() {
+        let mut au = gold();
+        au.last_refined = Some(UnitCell::cubic(3.98).unwrap());
+        au.change_group(SpaceGroup::from_number(194).unwrap())
+            .unwrap();
+        assert_eq!(au.crystal.group().number(), 194);
+        assert_eq!(au.reference, *au.crystal.cell());
+        assert_eq!(au.last_refined, None);
+        assert!(au.set_cell(au.reference).is_ok());
+        assert_relative_eq!(au.compression(), 1.0);
+        assert!(
+            au.change_group(SpaceGroup::from_number(225).unwrap())
+                .is_ok()
+        );
     }
 
     #[test]

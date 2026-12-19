@@ -537,11 +537,7 @@ impl RingoApp {
         self.report(report);
     }
 
-    fn export_cif(&mut self, index: usize, path: &Path) {
-        let Some(session) = self.crystals.get(index) else {
-            return;
-        };
-        let text = ringo_cryst::write_cif(&session.crystal);
+    fn save_cif(&mut self, text: &str, path: &Path) {
         self.status = Some(match std::fs::write(path, text) {
             Ok(()) => (StatusKind::Info, format!("Saved {}", path.display())),
             Err(e) => (StatusKind::Error, format!("{}: {e}", path.display())),
@@ -549,28 +545,30 @@ impl RingoApp {
     }
 
     fn request_export(&mut self, ctx: &egui::Context, index: usize) {
-        if let Some(session) = self.crystals.get(index) {
-            let stem: String = session
-                .crystal
-                .name
-                .chars()
-                .map(|c| {
-                    if c.is_alphanumeric() || c == '-' {
-                        c
-                    } else {
-                        '_'
-                    }
-                })
-                .collect();
-            self.file_picker.open(
-                ctx,
-                self.last_dir.clone(),
-                FileRequest::SaveCif {
-                    crystal: index,
-                    file_name: format!("{stem}.cif"),
-                },
-            );
+        if let Some(request) = self.cif_request(index) {
+            self.file_picker.open(ctx, self.last_dir.clone(), request);
         }
+    }
+
+    /// The CIF is written when the export is asked for: the list of crystals may change while
+    /// the file dialog is open.
+    fn cif_request(&self, index: usize) -> Option<FileRequest> {
+        let crystal = &self.crystals.get(index)?.crystal;
+        let stem: String = crystal
+            .name
+            .chars()
+            .map(|c| {
+                if c.is_alphanumeric() || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        Some(FileRequest::SaveCif {
+            text: ringo_cryst::write_cif(crystal),
+            file_name: format!("{stem}.cif"),
+        })
     }
 
     /// Moves the lines of the active crystal by one keyboard step to the right (`direction` =
@@ -1104,9 +1102,9 @@ impl RingoApp {
                 // Save As cancelled: no longer closing after the save.
                 None => self.close_after_save = false,
             },
-            FileRequest::SaveCif { crystal, .. } => {
+            FileRequest::SaveCif { text, .. } => {
                 if let Some(path) = files.first() {
-                    self.export_cif(crystal, path);
+                    self.save_cif(&text, path);
                 }
             }
             FileRequest::SaveFitTable { .. } => {
@@ -1124,7 +1122,11 @@ impl RingoApp {
 
     /// Why the active crystal cannot be fitted on the selected profile, if it cannot.
     fn fit_blocker(&self) -> Option<&'static str> {
-        if self.selected_profile().is_none() {
+        // An opened project replaces the session: a fit started meanwhile would refer to
+        // profiles and crystals that are gone.
+        if self.project_job.is_running() {
+            Some("A project is being opened or saved")
+        } else if self.selected_profile().is_none() {
             Some("Select a profile")
         } else if self.active_crystal.is_none() {
             Some("Add or select a crystal")
@@ -1239,7 +1241,9 @@ impl RingoApp {
 
     /// Why the active crystal cannot be fitted on the series, if it cannot.
     fn series_blocker(&self) -> Option<&'static str> {
-        if self.profiles.len() < 2 {
+        if self.project_job.is_running() {
+            Some("A project is being opened or saved")
+        } else if self.profiles.len() < 2 {
             Some("Load at least two profiles")
         } else if self.active_crystal.is_none() {
             Some("Add or select a crystal")
@@ -3447,6 +3451,14 @@ mod tests {
         assert_eq!(app.project_to_open.as_ref(), Some(&path));
         app.open_project(&ctx, path.clone(), false);
         assert!(app.confirm_open.is_none() && app.project_job.is_running());
+        // No fit or series while the project replaces the session: their results would land
+        // on the new one.
+        add_from_library(&mut app, "Au");
+        app.load_files(&[corpus("gold_dioptas.xy")]);
+        app.start_fit(&ctx);
+        app.start_series(&ctx);
+        assert!(!app.fit_job.is_running() && !app.batch_job.is_running());
+        assert!(app.fit_blocker().is_some() && app.series_blocker().is_some());
 
         let mut app = RingoApp::new(&ctx);
         app.load_files(&[corpus("gold_pyFAI.xy")]);
@@ -3691,7 +3703,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ringo-test-cif-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("Re.cif");
-        app.export_cif(0, &path);
+        add_from_library(&mut app, "Au");
+        // The crystal exported is the one asked for, even if the list changes meanwhile.
+        let request = app.cif_request(0).unwrap();
+        app.remove_crystal(0);
+        app.handle_file_answer(request, vec![path.clone()]);
+        assert_eq!(app.crystals.len(), 1);
+        app.remove_crystal(0);
+        add_from_library(&mut app, "Re");
         app.import_cifs(std::slice::from_ref(&path));
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(app.crystals.len(), 2);

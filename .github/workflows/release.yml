@@ -34,16 +34,24 @@ jobs:
   linux:
     name: Linux AppImage
     needs: version
-    # The oldest supported runner: the AppImage then runs on any distribution with this glibc
-    # (2.35) or a newer one.
-    runs-on: ubuntu-22.04
+    # Built on AlmaLinux 8 (glibc 2.28): the AppImage runs on any distribution with this glibc
+    # or a newer one, RHEL/AlmaLinux 8 and 9 included (common at beamlines), not only on recent
+    # Ubuntu releases.
+    runs-on: ubuntu-latest
+    container: almalinux:8
     env:
       FILE: Ringo-${{ needs.version.outputs.version }}-x86_64.AppImage
     steps:
+      - run: dnf install -y gcc git binutils
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --locked -p ringo-app
+      - name: Check the glibc the binary needs
+        run: |
+          needed=$(objdump -T target/release/ringo | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
+          echo "Needs $needed"
+          [ "$(printf '%s\nGLIBC_2.28\n' "$needed" | sort -V | tail -1)" = GLIBC_2.28 ]
       - name: Assemble the AppImage
         run: |
           mkdir -p AppDir/usr/bin
@@ -54,7 +62,7 @@ jobs:
             https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x appimagetool
           ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool AppDir "$FILE"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: linux
           path: ${{ env.FILE }}
@@ -74,7 +82,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --locked -p ringo-app
       - run: Copy-Item target/release/ringo.exe $env:FILE
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: windows
           path: ${{ env.FILE }}
@@ -88,7 +96,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v5
         with:
           merge-multiple: true
       - uses: softprops/action-gh-release@v2

@@ -267,8 +267,8 @@ pub enum FileRequest {
     },
     /// Save a crystal of the session as CIF, under a suggested file name.
     SaveCif {
-        /// Index of the crystal in the session list.
-        crystal: usize,
+        /// The CIF, written when the export was asked for.
+        text: String,
         /// Suggested file name.
         file_name: String,
     },

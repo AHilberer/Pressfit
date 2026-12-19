@@ -61,5 +61,24 @@ fn main() -> anyhow::Result<()> {
             Ok(Box::new(app))
         }),
     )
-    .map_err(|e| anyhow::anyhow!("cannot start the user interface: {e}"))
+    .map_err(|e| {
+        let error = anyhow::anyhow!("cannot start the user interface: {e}");
+        report_startup_error(&error);
+        error
+    })
+}
+
+/// Shows why the window could not open (no graphics driver, remote desktop…). The Windows
+/// executable has no console and an AppImage started from a desktop has none either: the
+/// error would otherwise go unseen.
+fn report_startup_error(error: &anyhow::Error) {
+    rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title("Ringo")
+        .set_description(format!(
+            "Ringo could not start: {error}.\n\nIt needs a working graphics driver: update it, \
+             or run Ringo on the computer itself rather than through a remote desktop."
+        ))
+        .set_buttons(rfd::MessageButtons::Ok)
+        .show();
 }

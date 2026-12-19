@@ -257,6 +257,12 @@ edited. The interface size is also in **View ▸ Interface size**.
   drag and drop; use **File ▸ Open…** then.
 - **"d sampling is very coarse".** A profile integrated on the d axis over a very wide range
   has too few points per peak at small d. Integrate again over a narrower d range, or on 2θ.
+- **No file dialog opens (Linux).** Ringo asks the desktop for its file dialogs through
+  xdg-desktop-portal. On a minimal desktop, install `xdg-desktop-portal` and
+  `xdg-desktop-portal-gtk`, or drop the files on the window.
+- **Ringo does not start and reports a graphics problem.** It draws with the graphics card
+  (Vulkan, DirectX 12 or Metal): update the graphics driver, or run Ringo on the computer itself
+  rather than through a remote desktop.
 - **A line cannot be fitted.** Its window may hold too few points for the parameters, or no
   intensity above the background: check the search range and the cell. Hover "failed" in the
   table to read the reason.
