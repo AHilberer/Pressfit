@@ -352,10 +352,11 @@ pub fn refine_le_bail(
         let mut rwp = f64::NAN;
         for cycle in 1..=settings.max_cycles.max(1) {
             if !model.extract_intensities(&data.two_theta, &data.observed) {
-                return Err(CrystError::Refinement(
-                    "the peak width is not defined at some reflection (U tan²θ + V tanθ + W ≤ 0)"
-                        .to_owned(),
-                ));
+                return Err(CrystError::Refinement(format!(
+                    "the peak width is not defined at some reflection (U tan²θ + V tanθ + W ≤ 0) \
+                     or above the largest FWHM ({}°)",
+                    model.max_fwhm
+                )));
             }
             if !parameters.is_empty() {
                 let outcome = least_squares(&mut model, data, &parameters, settings)?;
@@ -363,7 +364,8 @@ pub fn refine_le_bail(
                 refined_count = parameters.len();
             }
             model.calculate(&data.two_theta, &mut calculated);
-            rwp = LeBailStatistics::compute(data, &calculated, refined_count).rwp;
+            // Rwp only: the full statistics (correlation factor) are computed once at the end.
+            rwp = weighted_profile_r(data, &calculated);
             let report = LeBailProgress {
                 stage,
                 stage_index,
@@ -474,6 +476,17 @@ pub fn correlation_factor(two_theta: &[f64], residuals: &[f64]) -> f64 {
         sum += rho;
     }
     (1.0 + 2.0 * sum).max(1.0).sqrt()
+}
+
+/// Rwp of `calculated` against `data` (see [`LeBailStatistics::rwp`]).
+fn weighted_profile_r(data: &LeBailData, calculated: &[f64]) -> f64 {
+    let (mut residual, mut observed) = (0.0, 0.0);
+    for i in 0..data.len() {
+        let (y, w) = (data.observed[i], data.weights[i]);
+        residual += w * (y - calculated[i]).powi(2);
+        observed += w * y * y;
+    }
+    (residual / observed).sqrt()
 }
 
 /// Allowed range of a parameter. Widths are not bounded: where H² ≤ 0 the model is NaN and the

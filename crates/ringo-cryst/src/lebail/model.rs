@@ -311,8 +311,11 @@ pub(super) struct PeakGeometry {
     fwhm_per_position: f64,
     /// tan θ.
     tangent: f64,
-    /// Lorentzian fraction.
+    /// Lorentzian fraction, kept within [0, 1].
     eta: f64,
+    /// Whether η = η₀ + η₁·2θ is inside [0, 1] (otherwise it is held at the limit, and does not
+    /// depend on η₀ or η₁).
+    eta_free: bool,
     /// ∂d/∂(cell parameter), as returned by the cell.
     d_derivatives: [f64; 6],
 }
@@ -674,7 +677,10 @@ impl LeBailModel {
             fwhm,
             fwhm_per_position,
             tangent,
-            eta: width.eta(position),
+            // Outside [0, 1] the pseudo-Voigt is no longer a mixture of two peaks (η < 0 gives a
+            // negative Lorentzian part): held at the limit.
+            eta: width.eta(position).clamp(0.0, 1.0),
+            eta_free: (0.0..=1.0).contains(&width.eta(position)),
             d_derivatives,
         }))
     }
@@ -743,7 +749,8 @@ impl LeBailModel {
                         continue;
                     };
                     // Gradient order of the pseudo-Voigt: position, area, FWHM, η.
-                    let (per_position, per_fwhm, per_eta) = (gradient[0], gradient[2], gradient[3]);
+                    let per_eta = if geometry.eta_free { gradient[3] } else { 0.0 };
+                    let (per_position, per_fwhm) = (gradient[0], gradient[2]);
                     let per_two_theta =
                         per_position + per_fwhm * geometry.fwhm_per_position + per_eta * width.eta1;
                     let per_d = per_two_theta * geometry.position_per_d;
@@ -786,6 +793,66 @@ pub(super) fn pseudo_voigt(geometry: &PeakGeometry, intensity: f64) -> Peak {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// η = η₀ + η₁·2θ outside [0, 1] is held at the limit, with no derivative: a peak whose η
+    /// would be negative is a pure Gaussian, never one with a negative Lorentzian part.
+    #[test]
+    fn eta_is_held_within_its_limits() {
+        let group = crate::SpaceGroup::from_symbol("Fm-3m").unwrap();
+        let generator = ReflectionGenerator::new(&group).unwrap();
+        let phase = |eta0: f64, eta1: f64| {
+            let mut phase = LeBailPhase::new(
+                *group.constraints(),
+                &UnitCell::cubic(4.0).unwrap(),
+                PeakWidth {
+                    eta0,
+                    eta1,
+                    ..PeakWidth::constant(0.1, 0.0)
+                },
+            )
+            .unwrap();
+            phase
+                .generate_reflections(
+                    &generator,
+                    ReflectionRange::TwoTheta {
+                        min: 9.0,
+                        max: 12.0,
+                        wavelength: 0.4,
+                    },
+                )
+                .unwrap();
+            phase
+        };
+        let model = |eta0: f64, eta1: f64| {
+            let mut model =
+                LeBailModel::new(0.4, ChebyshevBackground::flat(9.0, 12.0, 1, 0.0).unwrap());
+            model.phases.push(phase(eta0, eta1));
+            model
+        };
+        let x: Vec<f64> = (0..300).map(|i| 9.0 + 0.01 * f64::from(i)).collect();
+        let (mut negative, mut gaussian) = (vec![0.0; x.len()], vec![0.0; x.len()]);
+        // η = −0.01·2θ ≈ −0.1 here: as η = 0.
+        model(0.0, -0.01).calculate(&x, &mut negative);
+        model(0.0, 0.0).calculate(&x, &mut gaussian);
+        assert!(negative.iter().all(|v| *v >= 0.0));
+        for (a, b) in negative.iter().zip(&gaussian) {
+            assert!((a - b).abs() <= 1e-12 * b.abs().max(1.0), "{a} {b}");
+        }
+        // No derivative on η₀ or η₁ while η is held.
+        let parameters = [
+            LeBailParameter::Width {
+                phase: 0,
+                parameter: WidthParameter::Eta0,
+            },
+            LeBailParameter::Width {
+                phase: 0,
+                parameter: WidthParameter::Eta1,
+            },
+        ];
+        let mut jacobian = DMatrix::zeros(x.len(), parameters.len());
+        model(0.0, -0.01).calculate_with_jacobian(&x, &parameters, &mut negative, &mut jacobian);
+        assert!(jacobian.iter().all(|v| *v == 0.0));
+    }
     use crate::space_group::SpaceGroup;
     use approx::assert_relative_eq;
     use ringo_core::axis::two_theta_from_d;

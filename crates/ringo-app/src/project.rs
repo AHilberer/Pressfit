@@ -904,7 +904,8 @@ impl TryFrom<LeBailSettingsRecord> for LeBailUiSettings {
         let mut settings = Self {
             background_terms: record.background_terms,
             weighting: record.weighting.into(),
-            initial_fwhm: record.initial_fwhm,
+            // At most the largest FWHM of the model, as in the panel.
+            initial_fwhm: record.initial_fwhm.min(ringo_cryst::DEFAULT_MAX_FWHM),
             refine_cells: record.refine_cells,
             refine_widths: record.refine_widths,
             shared_widths: record.shared_widths,

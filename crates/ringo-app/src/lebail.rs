@@ -596,11 +596,14 @@ fn model_controls(ui: &mut egui::Ui, settings: &mut LeBailUiSettings) {
     ui.add(
         egui::DragValue::new(&mut settings.initial_fwhm)
             .speed(0.001)
-            .range(1e-4..=5.0)
+            .range(1e-4..=ringo_cryst::DEFAULT_MAX_FWHM)
             .suffix("°"),
     )
     .labelled_by(label)
-    .on_hover_text("Width of every peak at the start, in 2θ");
+    .on_hover_text(format!(
+        "Width of every peak at the start, in 2θ (at most {}°, the largest width a peak may take)",
+        ringo_cryst::DEFAULT_MAX_FWHM
+    ));
     ui.add_space(8.0);
     let label = ui.label("Weights").id;
     egui::ComboBox::from_id_salt("le_bail_weights")
