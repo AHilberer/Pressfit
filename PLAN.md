@@ -275,8 +275,9 @@ a, sinon du réglage « Initial FWHM » ; intensités de départ calculées depu
 est connue, égales sinon. Le panneau « Advanced » permet de fixer ou libérer chaque paramètre et de
 changer le nombre de cycles.
 
-**Résultats.** Rwp, Rp, Rexp, χ² ; par phase : maille ± σ, V ± σ, U, V, W, η ; table des raies
-(hkl, 2θ, d, I, FWHM), exportable en CSV. « Apply to crystal » copie la maille dans le cristal
+**Résultats.** Rwp, Rp, Rexp, χ², facteur de corrélation k ; par phase : maille ± k·σ, V,
+plage de FWHM et η (pas de table ni d'export CSV des raies, décision de l'utilisateur : les
+positions se déduisent de la maille, seules les largeurs s'y ajouteraient). « Apply to crystal » copie la maille dans le cristal
 (annulable), comme en mode pic par pic.
 
 **Interface.**
@@ -304,9 +305,14 @@ changer le nombre de cycles.
 - [x] **T10.3 Interface** : interrupteur de mode, panneau Le Bail, tâche de fond, résultats,
   courbes calculée et de différence, barres des phases. Tests kittest : basculer, affiner,
   appliquer la maille.
-- [ ] **T10.4 Compléments** : plage 2θ de l'ajustement (fait, demande de l'utilisateur : le fond
-  est souvent mauvais sur tout le profil), zones exclues (fait), export CSV des raies, enregistrement dans le projet
-  (fait ; champs optionnels : les projets 1.0 s'ouvrent toujours), annulation (fait).
+- [x] **T10.4 Compléments** : plage 2θ de l'ajustement (demande de l'utilisateur : le fond est
+  souvent mauvais sur tout le profil), zones exclues, enregistrement dans le projet (champs
+  optionnels : les projets 1.0 s'ouvrent toujours), annulation. Export CSV des raies abandonné
+  (décision de l'utilisateur, 2026-12-19 : sans réajustement individuel, il ne donne que ce que la
+  maille et la structure donnent déjà).
+- [ ] **Après la 1.1 (idée)** : réajustement raie par raie à partir du modèle Le Bail (position
+  observée, σ et a(hkl) par raie ; la dispersion entre raies donne une incertitude réaliste et
+  montre les distorsions non hydrostatiques).
 - [ ] **T10.5 Diffusion** : aide intégrée, guide, README, CI Windows, puis version **1.1.0**.
 
 Estimation : T10.1 + T10.2 ≈ 2 sessions, T10.3 ≈ 1 à 1,5, T10.4 + T10.5 ≈ 1.
@@ -433,3 +439,4 @@ Le Bail en 1.1 (décision 14), Rietveld hors périmètre.
 | 2026-12-19 | Réglages Le Bail réorganisés | Demande de l'utilisateur (agencement peu élégant). Sous le bouton et l'état, une grille à trois lignes titrées : « Range » (case 2θ range, bornes, From view, puis zones exclues), « Model » (Background n terms, Initial FWHM, Weights), « Free » (cells, widths, shared by all phases, cette dernière grisée si les largeurs sont fixées). Mêmes réglages, une ligne de moins. |
 | 2026-12-19 | Inspecteur plus dense | Demande de l'utilisateur (grands espaces verticaux). Dans le panneau Inspector seulement : 2 px entre les lignes, hauteur minimale des champs 16 px, rembourrage vertical des boutons 1 px, espaces supplémentaires retirés ; la grille de maille prend l'espacement du panneau (l'éditeur de structure garde 4 px). Le contenu occupe environ un tiers de hauteur en moins. |
 | 2026-12-19 | Densité ajustée, éditeur de structure | Demande de l'utilisateur (densification un peu excessive, environ 30 % de moins) : `crystals::dense_spacing` (3 px entre lignes, champs de 17 px, rembourrage vertical 2 px), partagé par l'inspecteur et la fenêtre Structure, et la grille de maille des deux. |
+| 2026-12-19 | T10.4 terminée | Export CSV des raies Le Bail abandonné (décision de l'utilisateur : sans réajustement individuel, les positions se déduisent de la maille et seules les largeurs s'y ajouteraient). Réajustement raie par raie noté comme idée pour après la 1.1. Reste : T10.2b (en attente), T10.5. |
