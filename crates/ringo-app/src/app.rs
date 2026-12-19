@@ -3537,7 +3537,7 @@ mod tests {
                 .starts_with("Le Bail: Rwp")
         );
 
-        harness.get_by_label("Apply to crystal").click();
+        harness.get_by_label("Apply").click();
         harness.run();
         assert_eq!(harness.state().crystals[0].crystal.cell().a(), a);
         assert_eq!(harness.state().crystals[0].last_refined.unwrap().a(), a);
@@ -4345,6 +4345,7 @@ mod tests {
             (egui::Theme::Light, "browser"),
             (egui::Theme::Dark, "series"),
             (egui::Theme::Light, "help"),
+            (egui::Theme::Dark, "lebail"),
         ] {
             let dialog = name == "dialog";
             let windows = name == "crystals";
@@ -4412,6 +4413,25 @@ mod tests {
                         }
                         if name == "help" {
                             app.help_window.open_at(Topic::Cell);
+                        }
+                        if name == "lebail" {
+                            // Le Bail results on scan 15 of the gold, tungsten and neon series.
+                            app.remove_all_profiles();
+                            app.crystals.clear();
+                            app.load_files(&[corpus("au_w_neon_scan_015.xy")]);
+                            app.selected = Some(0);
+                            for (crystal, a) in [("Au", 3.937), ("W", 3.092), ("Ne", 3.33)] {
+                                add_from_library(&mut app, crystal);
+                                let index = app.crystals.len() - 1;
+                                app.crystals[index]
+                                    .set_cell(ringo_cryst::UnitCell::cubic(a).unwrap())
+                                    .unwrap();
+                            }
+                            app.fit_mode = FitMode::LeBail;
+                            app.show_fit_panel = true;
+                            app.le_bail_settings.range = Some((5.0, 31.5));
+                            app.start_le_bail(ui.ctx());
+                            wait_for_le_bail(&mut app);
                         }
                         if dark {
                             app.plot = PlotSettings {

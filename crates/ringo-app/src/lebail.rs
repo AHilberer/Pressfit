@@ -12,9 +12,9 @@ use eframe::egui::{self, RichText};
 use ringo_core::axis::convert;
 use ringo_core::{Axis, ChebyshevBackground};
 use ringo_cryst::{
-    CellConstraints, CellParameter, Crystal, LeBailData, LeBailModel, LeBailOutcome,
-    LeBailParameter, LeBailPhase, LeBailProgress, LeBailSettings, LeBailWeighting, PeakWidth,
-    ReflectionRange, UnitCell, WidthParameter, estimate_background, refine_le_bail,
+    CellParameter, Crystal, LeBailData, LeBailModel, LeBailOutcome, LeBailParameter, LeBailPhase,
+    LeBailProgress, LeBailSettings, LeBailWeighting, PeakWidth, ReflectionRange, UnitCell,
+    WidthParameter, estimate_background, refine_le_bail,
 };
 
 use crate::fitting::FitCurve;
@@ -712,178 +712,248 @@ pub fn le_bail_panel(
             return action;
         }
     };
-    egui::ScrollArea::vertical().show(ui, |ui| {
-        ui.horizontal_top(|ui| {
-            ui.vertical(|ui| {
-                for (index, phase) in outcome.model.phases.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(&session.names[index]).strong());
-                        if ui
-                            .button("Apply to crystal")
-                            .on_hover_text("Set the refined cell as the cell of the crystal")
-                            .clicked()
-                        {
-                            action = Some(LeBailAction::ApplyCell(index));
-                        }
-                    });
-                    phase_grid(ui, index, phase, outcome);
-                    ui.add_space(4.0);
-                }
-            });
-            ui.separator();
-            ui.vertical(|ui| {
-                let s = &outcome.statistics;
-                ui.label(RichText::new("Agreement").strong());
-                egui::Grid::new("le_bail_statistics")
-                    .spacing([10.0, 2.0])
-                    .show(ui, |ui| {
-                        for (name, value, help) in [
-                            (
-                                "Rwp",
-                                format!("{:.2} %", s.rwp * 100.0),
-                                "Weighted profile R: √(Σ w (y_obs − y_calc)² / Σ w y_obs²). \
-                                 The main index of the fit; lower is better",
-                            ),
-                            (
-                                "Rp",
-                                format!("{:.2} %", s.rp * 100.0),
-                                "Profile R: Σ |y_obs − y_calc| / Σ y_obs, without weights",
-                            ),
-                            (
-                                "Rexp",
-                                format!("{:.2} %", s.rexp * 100.0),
-                                "Expected R: the Rwp a perfect model would reach, given the \
-                                 counting noise of the data (meaningful with 1/y or 1/σ² \
-                                 weights)",
-                            ),
-                            (
-                                "χ²ᵣ",
-                                format!("{:.3}", s.reduced_chi2),
-                                "Reduced χ² = (Rwp / Rexp)²: weighted squared misfit per \
-                                 degree of freedom. About 1 when the model fits within the \
-                                 noise; well above 1, the model misses something. With \
-                                 uniform weights it has no absolute scale. The errors on the \
-                                 cells are scaled by √χ²ᵣ",
-                            ),
-                            (
-                                "k",
-                                if s.correlation_factor.is_finite() {
-                                    format!("{:.2}", s.correlation_factor)
-                                } else {
-                                    "n/a".to_owned()
-                                },
-                                CORRELATION_HELP,
-                            ),
-                        ] {
-                            ui.label(name).on_hover_text(help);
-                            ui.label(value).on_hover_text(help);
-                            ui.end_row();
-                        }
-                    });
-                ui.weak(if session.excluded_points > 0 {
-                    format!(
-                        "{} points ({} excluded), {} parameters",
-                        s.points, session.excluded_points, s.parameters
-                    )
-                } else {
-                    format!("{} points, {} parameters", s.points, s.parameters)
-                });
-                if !session.unobserved.is_empty() {
-                    ui.weak(format!(
-                        "Not fitted (excluded): {}",
-                        session.unobserved.join(", ")
-                    ))
-                    .on_hover_text(
-                        "Lines whose core is in an excluded region: their intensity is not \
-                             determined and is left at zero",
-                    );
-                }
-                if outcome.stopped {
-                    ui.colored_label(ui.visuals().warn_fg_color, "Stopped before the end");
-                }
-                if ui
-                    .button("Copy")
-                    .on_hover_text("Copy the results (tab-separated)")
-                    .clicked()
-                {
-                    action = Some(LeBailAction::Copy);
-                }
-            });
+    let s = &outcome.statistics;
+    // σ multiplied by k; σ alone where k is unknown (results saved before it existed).
+    let factor = if s.correlation_factor.is_finite() {
+        s.correlation_factor
+    } else {
+        1.0
+    };
+    // Agreement indices on one line.
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 14.0;
+        let k = if s.correlation_factor.is_finite() {
+            format!("{:.2}", s.correlation_factor)
+        } else {
+            "n/a".to_owned()
+        };
+        for (name, value, help) in [
+            ("Rwp", format!("{:.2} %", s.rwp * 100.0), RWP_HELP),
+            ("Rp", format!("{:.2} %", s.rp * 100.0), RP_HELP),
+            ("Rexp", format!("{:.2} %", s.rexp * 100.0), REXP_HELP),
+            ("χ²ᵣ", format!("{:.3}", s.reduced_chi2), CHI2_HELP),
+            ("k", k, CORRELATION_HELP),
+        ] {
+            ui.label(format!("{name} {value}")).on_hover_text(help);
+        }
+        ui.weak(if session.excluded_points > 0 {
+            format!(
+                "{} points ({} excluded), {} parameters",
+                s.points, session.excluded_points, s.parameters
+            )
+        } else {
+            format!("{} points, {} parameters", s.points, s.parameters)
         });
+        if outcome.stopped {
+            ui.colored_label(ui.visuals().warn_fg_color, "Stopped before the end");
+        }
+        if ui
+            .small_button("Copy")
+            .on_hover_text("Copy the results (tab-separated), with σ and k·σ")
+            .clicked()
+        {
+            action = Some(LeBailAction::Copy);
+        }
+    });
+    if !session.unobserved.is_empty() {
+        ui.weak(format!(
+            "Not fitted (excluded): {}",
+            session.unobserved.join(", ")
+        ))
+        .on_hover_text(
+            "Lines whose core is in an excluded region: their intensity is not determined and \
+             is left at zero",
+        );
+    }
+    ui.add_space(2.0);
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        if let Some(index) = phase_table(ui, session, outcome, factor) {
+            action = Some(LeBailAction::ApplyCell(index));
+        }
     });
     action
 }
 
-/// Refined cell (free parameters with errors), volume, and widths of one phase.
-fn phase_grid(ui: &mut egui::Ui, index: usize, phase: &LeBailPhase, outcome: &LeBailOutcome) {
-    egui::Grid::new(("le_bail_phase", index))
-        .spacing([10.0, 2.0])
+/// One row per phase: name, free cell parameters with k·σ in compact notation, volume, FWHM
+/// range and η over the fit range, and an Apply button. Returns the phase whose Apply was
+/// clicked.
+fn phase_table(
+    ui: &mut egui::Ui,
+    session: &LeBailSession,
+    outcome: &LeBailOutcome,
+    factor: f64,
+) -> Option<usize> {
+    let phases = &outcome.model.phases;
+    // Columns: the cell parameters free in at least one phase.
+    let columns: Vec<CellParameter> = CellParameter::ALL
+        .into_iter()
+        .filter(|&p| phases.iter().any(|phase| phase.constraints().is_free(p)))
+        .collect();
+    let mut applied = None;
+    egui::Grid::new("le_bail_phases")
+        .striped(true)
+        .spacing([14.0, 3.0])
         .show(ui, |ui| {
-            let constraints: &CellConstraints = phase.constraints();
-            let factor = outcome.statistics.correlation_factor;
             ui.label("");
-            ui.label("");
-            ui.weak("σ").on_hover_text(SIGMA_HELP);
-            ui.weak("k·σ").on_hover_text(CORRELATED_SIGMA_HELP);
-            ui.end_row();
-            for parameter in CellParameter::ALL {
-                if !constraints.is_free(parameter) {
-                    continue;
-                }
-                let digits = if parameter.is_length() { 6 } else { 4 };
-                let key = LeBailParameter::Cell {
-                    phase: index,
-                    parameter,
+            for &parameter in &columns {
+                let unit = if parameter.is_length() {
+                    " (Å)"
+                } else {
+                    " (°)"
                 };
-                ui.label(parameter.label());
-                ui.label(format!("{:.digits$}", phase.cell().get(parameter)));
-                let error = outcome.error(key);
-                ui.label(error.map_or_else(String::new, |e| format_error(e, digits)))
-                    .on_hover_text(SIGMA_HELP);
-                ui.label(error.map_or_else(String::new, |e| format_error(e * factor, digits)))
-                    .on_hover_text(CORRELATED_SIGMA_HELP);
+                ui.strong(format!("{}{unit}", parameter.label()))
+                    .on_hover_text(VALUE_HELP);
+            }
+            ui.strong("V (Å³)");
+            ui.strong("FWHM (°)").on_hover_text(
+                "FWHM of the phase's lines over the fit range, from its Caglioti widths. The \
+                 width parameters are in the tooltip of each value and in Copy",
+            );
+            ui.strong("η")
+                .on_hover_text("Mean Lorentzian fraction of the phase's lines");
+            ui.label("");
+            ui.end_row();
+            for (index, phase) in phases.iter().enumerate() {
+                ui.label(RichText::new(&session.names[index]).strong());
+                for &parameter in &columns {
+                    if !phase.constraints().is_free(parameter) {
+                        ui.label("");
+                        continue;
+                    }
+                    let value = phase.cell().get(parameter);
+                    let error = outcome.error(LeBailParameter::Cell {
+                        phase: index,
+                        parameter,
+                    });
+                    let fallback = if parameter.is_length() { 6 } else { 4 };
+                    let text = match error {
+                        Some(e) if e.is_finite() && e > 0.0 => compact(value, e * factor),
+                        _ => format!("{value:.fallback$}"),
+                    };
+                    let tip = match error {
+                        Some(e) if e.is_finite() && e > 0.0 => format!(
+                            "{value:.8}\nσ = {e:.2e}\nk·σ = {:.2e}\n\n{VALUE_HELP}",
+                            e * factor
+                        ),
+                        _ => format!("{value:.8} (not refined)"),
+                    };
+                    ui.label(RichText::new(text).monospace()).on_hover_text(tip);
+                }
+                ui.label(RichText::new(format!("{:.3}", phase.cell().volume())).monospace());
+                let width = outcome.model.width(index).unwrap_or(&phase.width);
+                let widths_tip = format!(
+                    "U = {:.3e}\nV = {:.3e}\nW = {:.3e}\nη₀ = {:.3}\nη₁ = {:.2e}",
+                    width.u, width.v, width.w, width.eta0, width.eta1
+                );
+                let (fwhm, eta) = line_widths(outcome, index);
+                ui.label(RichText::new(fwhm).monospace())
+                    .on_hover_text(&widths_tip);
+                ui.label(RichText::new(eta).monospace())
+                    .on_hover_text(&widths_tip);
+                if ui
+                    .small_button("Apply")
+                    .on_hover_text("Set the refined cell as the cell of the crystal")
+                    .clicked()
+                {
+                    applied = Some(index);
+                }
                 ui.end_row();
             }
-            ui.label("V");
-            ui.label(format!("{:.4}", phase.cell().volume()));
-            ui.end_row();
         });
-    let w = outcome.model.width(index).unwrap_or(&phase.width);
-    ui.weak(format!(
-        "U, V, W = {:.3e}, {:.3e}, {:.3e}; η₀, η₁ = {:.3}, {:.2e}",
-        w.u, w.v, w.w, w.eta0, w.eta1
-    ));
+    applied
 }
 
-const SIGMA_HELP: &str = "Statistical error (σ) from the least squares, scaled by √χ²ᵣ. It only \
-     says how well the counting noise determines the parameter if the model were exact. It \
-     ignores serial correlation of the residuals and systematic errors (non-hydrostatic strain, \
-     wrong widths, overlaps): the real uncertainty is often several times larger";
+/// FWHM range and mean η of a phase's lines inside the fit range ("–" without lines there).
+fn line_widths(outcome: &LeBailOutcome, index: usize) -> (String, String) {
+    let model = &outcome.model;
+    let phase = &model.phases[index];
+    let width = model.width(index).unwrap_or(&phase.width);
+    let (low, high) = model.background.range();
+    let (mut min, mut max, mut eta_sum, mut count) = (f64::INFINITY, 0.0_f64, 0.0, 0);
+    for reflection in &phase.reflections {
+        let Ok(d) = phase.cell().d_spacing(reflection.hkl) else {
+            continue;
+        };
+        let sine = model.wavelength / (2.0 * d);
+        if !(sine > 0.0 && sine < 1.0) {
+            continue;
+        }
+        let two_theta = 2.0 * sine.asin().to_degrees();
+        if !(low..=high).contains(&two_theta) {
+            continue;
+        }
+        if let Some(fwhm) = width.fwhm(two_theta) {
+            min = min.min(fwhm);
+            max = max.max(fwhm);
+            eta_sum += width.eta(two_theta).clamp(0.0, 1.0);
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return ("–".to_owned(), "–".to_owned());
+    }
+    let fwhm = if max - min < 0.005 {
+        format!("{min:.3}")
+    } else {
+        format!("{min:.3}–{max:.3}")
+    };
+    (fwhm, format!("{:.2}", eta_sum / f64::from(count)))
+}
 
-const CORRELATED_SIGMA_HELP: &str = "σ multiplied by the correlation factor k (Bérar & Lelann, \
-     J. Appl. Cryst. 24, 1–5, 1991): accounts for neighbouring points sharing the same misfit. \
-     Still a lower bound: distortions that the widths absorb do not show in the residuals. \
-     Compare with the scatter of the peak-by-peak positions";
+/// `value` with `error` in parentheses on its last digits, two significant digits of error:
+/// 3.881477 ± 0.00026 → "3.88148(26)".
+fn compact(value: f64, error: f64) -> String {
+    let decimals = (1 - error.log10().floor() as i32).clamp(0, 9);
+    let scaled = (error * 10f64.powi(decimals)).round();
+    // Rounding up to 100 (e.g. 0.000996): one decimal less.
+    let (decimals, scaled) = if scaled >= 100.0 && decimals > 0 {
+        (decimals - 1, (error * 10f64.powi(decimals - 1)).round())
+    } else {
+        (decimals, scaled)
+    };
+    let decimals = decimals as usize;
+    format!("{value:.decimals$}({scaled:.0})")
+}
+
+const RWP_HELP: &str = "Weighted profile R: √(Σ w (y_obs − y_calc)² / Σ w y_obs²). The main \
+     index of the fit; lower is better";
+
+const RP_HELP: &str = "Profile R: Σ |y_obs − y_calc| / Σ y_obs, without weights";
+
+const REXP_HELP: &str = "Expected R: the Rwp a perfect model would reach, given the counting \
+     noise of the data (meaningful with 1/y or 1/σ² weights)";
+
+const CHI2_HELP: &str = "Reduced χ² = (Rwp / Rexp)²: weighted squared misfit per degree of \
+     freedom. About 1 when the model fits within the noise; well above 1, the model misses \
+     something. With uniform weights it has no absolute scale. The errors on the cells are \
+     scaled by √χ²ᵣ";
+
+const VALUE_HELP: &str = "Value with k·σ on its last digits: 3.88148(26) means 3.88148 ± \
+     0.00026. k·σ is the statistical error σ multiplied by the correlation factor k (Bérar & \
+     Lelann, J. Appl. Cryst. 24, 1–5, 1991). It is still a lower bound: distortions that the \
+     widths absorb (non-hydrostatic strain) do not show in the residuals. Compare with the \
+     scatter of the peak-by-peak positions";
 
 const CORRELATION_HELP: &str = "Correlation factor k = √(1 + 2 Σ ρⱼ), from the autocorrelation \
      ρⱼ at lag j of the weighted residuals (Bérar & Lelann, J. Appl. Cryst. 24, 1–5, 1991). About 1 when \
      the residuals are pure noise; larger when the misfit is structured (peaks badly described). \
-     The k·σ column multiplies the errors by it. Unknown for results saved before it existed: \
+     The errors shown are multiplied by it. Unknown for results saved before it existed: \
      refine again";
-
-fn format_error(error: f64, digits: usize) -> String {
-    if error.is_nan() {
-        "± n/a".to_owned()
-    } else if error == 0.0 {
-        String::new()
-    } else {
-        format!("± {error:.digits$}")
-    }
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_notation() {
+        assert_eq!(compact(3.881477, 0.00026), "3.88148(26)");
+        assert_eq!(compact(3.2195639, 0.0040114), "3.2196(40)");
+        assert_eq!(compact(58.4778, 0.012), "58.478(12)");
+        // 0.000996 rounds to 0.0010: one decimal less, not "(100)".
+        assert_eq!(compact(1.0, 0.000996), "1.0000(10)");
+        assert_eq!(compact(104.3, 2.4), "104.3(24)");
+        assert_eq!(compact(104.3, 24.0), "104(24)");
+    }
 
     #[test]
     fn gold_on_the_d_axis_matches_the_2theta_axis() {

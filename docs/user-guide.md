@@ -156,7 +156,10 @@ with their errors on the clipboard, as two tab-separated lines (names, then valu
 
 The **Le Bail** switch at the right of the toolbar fits the whole profile at once: a Chebyshev
 background, then for each visible crystal its cell, its widths (Caglioti U, V, W) and one
-intensity per line. The full description comes with version 1.1.
+intensity per line. The results show the agreement indices on one line, then one row per phase:
+its free cell parameters, volume, the FWHM range and mean η of its lines over the fit range (the
+Caglioti parameters in the tooltip), and **Apply**, which sets the refined cell on the crystal.
+The full description comes with version 1.1.
 
 ### Reading the errors
 
@@ -171,9 +174,10 @@ often by a factor of ten or more:
   the residuals.
 
 The results give a **correlation factor k** (after Bérar & Lelann, *J. Appl. Cryst.* 24, 1–5,
-1991), computed from the autocorrelation of the weighted residuals, and a **k·σ** column with the
-errors multiplied by it. k is about 1 when the residuals are pure noise and grows when they are
-structured. k·σ is a better estimate than σ, but still a lower bound. For a realistic
+1991), computed from the autocorrelation of the weighted residuals. The cells are shown with
+k·σ on their last digits: 3.88148(26) means 3.88148 ± 0.00026 Å; the tooltip of each value gives
+σ and k·σ, and Copy gives both. k is about 1 when the residuals are pure noise and grows when
+they are structured. k·σ is a better estimate than σ, but still a lower bound. For a realistic
 uncertainty, compare with the peak-by-peak refinement: the scatter of the cells given by the
 individual lines shows the distortions directly.
 
