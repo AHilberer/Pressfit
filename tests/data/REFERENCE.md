@@ -134,9 +134,9 @@ V₀ = 67.850 Å³, K₀ = 167.0 GPa, K₀′ = 5.9) et l'équation d'état du W
 K₀ ≈ 312 ± 17 GPa, K₀′ ≈ 3.5 ± 0.8 (Dewaele et al. 2004 : 31.724 Å³, 296 GPa, 4.30).
 
 Ringo sur le scan 15 (départ Au 3.937, W 3.092, Ne 3.33 Å ; FWHM 0.05° ; 6 termes de fond ;
-poids 1/y) : **a(Au) = 3.93527 ± 0.00011 Å, a(W) = 3.09122 ± 0.00012 Å, a(Ne) = 3.352 ± 0.009 Å,
-Rwp = 3.9 %, χ²ᵣ = 0.81** (P(Au) ≈ 24.5 GPa). Sans le néon : Au et W inchangés à 10⁻⁴ Å près,
-Rwp = 4.3 %. Avec des largeurs communes, Au et W identiques mais le néon s'accroche à une
+poids 1/y) : **a(Au) = 3.93529 Å, a(W) = 3.09124 Å, a(Ne) = 3.327 Å, Rwp = 3.3 %, χ²ᵣ = 0.58**
+(P(Au) ≈ 24.5 GPa). Sans le néon : Au et W inchangés à 10⁻⁴ Å près, Rwp = 3.8 %. (Avant le
+plancher d'intensité, des raies restaient bloquées à zéro : Rwp 3.9 %, a(Ne) = 3.352 Å.) Avec des largeurs communes, Au et W identiques mais le néon s'accroche à une
 mauvaise position (3.231 Å) : une phase aussi faible a besoin de ses propres largeurs.
 
 Essai sur toute la série (non conservé dans le dépôt, trop long) : affinements séquentiels

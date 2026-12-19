@@ -39,6 +39,9 @@ pub const DEFAULT_PEAK_WINDOW: f64 = 20.0;
 /// below.
 pub const DEFAULT_MAX_FWHM: f64 = 1.0;
 
+/// Smallest intensity of a family after an extraction, relative to the largest of the model.
+pub const INTENSITY_FLOOR: f64 = 1e-6;
+
 /// Fewest points within one FWHM of a peak inside the data for its intensity to be extracted.
 pub const CORE_POINTS: usize = 3;
 
@@ -543,6 +546,15 @@ impl LeBailModel {
                 }
             })
             .collect();
+        // Intensities never reach zero: the update multiplies them, so a zero could not grow
+        // back once the background or the cell has moved (e.g. a line pushed down while the
+        // background is still above the data). The floor is negligible in the profile.
+        let floor = self
+            .phases
+            .iter()
+            .flat_map(|phase| phase.reflections.iter().map(|r| r.intensity))
+            .fold(0.0_f64, f64::max)
+            * INTENSITY_FLOOR;
         let mut updates = Vec::new();
         for (phase_index, phase) in self.phases.iter().enumerate() {
             for (reflection_index, family) in phase.reflections.iter().enumerate() {
@@ -554,8 +566,8 @@ impl LeBailModel {
                 };
                 if !self.core_is_observed(&geometry, two_theta) {
                     // Inside the data but its core is excluded: only its tails would be seen,
-                    // which do not determine it. It is left out of the model.
-                    updates.push((phase_index, reflection_index, 0.0));
+                    // which do not determine it. It is left out of the model (at the floor).
+                    updates.push((phase_index, reflection_index, floor));
                     continue;
                 }
                 let peak = pseudo_voigt(&geometry, 1.0);
@@ -568,7 +580,7 @@ impl LeBailModel {
                     }
                 }
                 if total > 0.0 {
-                    let intensity = (family.intensity * weighted / total).max(0.0);
+                    let intensity = (family.intensity.max(floor) * weighted / total).max(floor);
                     updates.push((phase_index, reflection_index, intensity));
                 }
             }
@@ -582,7 +594,7 @@ impl LeBailModel {
     /// Indices of the points within the peak window.
     /// Families inside the span of `two_theta` (the kept points) with fewer than
     /// [`CORE_POINTS`] points within one FWHM of their position: their core is in an excluded
-    /// region, so their intensity is not extracted and stays at zero. As (phase, family)
+    /// region, so their intensity is not extracted and stays at the floor. As (phase, family)
     /// indices.
     #[must_use]
     pub fn unobserved_reflections(&self, two_theta: &[f64]) -> Vec<(usize, usize)> {
@@ -997,7 +1009,12 @@ mod tests {
         assert_eq!(unobserved.len(), 1);
         let (phase, family) = unobserved[0];
         assert_eq!(model.phases[phase].reflections[family].hkl, [1, 1, 1]);
-        assert!(model.phases[0].reflections[family].intensity == 0.0);
+        let largest = model.phases[0]
+            .reflections
+            .iter()
+            .map(|r| r.intensity)
+            .fold(0.0, f64::max);
+        assert!(model.phases[0].reflections[family].intensity <= largest * INTENSITY_FLOOR);
         // The others in the data are extracted as usual (those beyond 20° are out of reach).
         let mut checked = 0;
         for (index, (found, expected)) in model.phases[0]
@@ -1017,6 +1034,49 @@ mod tests {
         assert!(checked >= 3);
         // Without the gap, every family is observed.
         assert!(truth.unobserved_reflections(&x).is_empty());
+    }
+
+    /// A line pushed down while the background is above the data comes back once the
+    /// background is right (it used to stay at zero: the update is a product).
+    #[test]
+    fn a_line_pushed_down_grows_back() {
+        let mut truth = LeBailModel::new(
+            LAMBDA,
+            ChebyshevBackground::flat(8.0, 20.0, 1, 5.0).unwrap(),
+        );
+        truth.phases.push(gold(PeakWidth::constant(0.03, 0.5)));
+        let x = grid(8.0, 20.0, 0.005);
+        let mut y = vec![0.0; x.len()];
+        truth.calculate(&x, &mut y);
+        let mut model = truth.clone();
+        // Background far above every peak: every intensity goes to the floor.
+        model.background.coefficients_mut()[0] = 1e6;
+        assert!(model.extract_intensities(&x, &y));
+        // 111 (9.1°) and 200 (10.5°), inside the data: at the floor, not at zero.
+        for index in 0..2 {
+            let intensity = model.phases[0].reflections[index].intensity;
+            let expected = truth.phases[0].reflections[index].intensity;
+            assert!(
+                intensity > 0.0 && intensity < expected * 1e-3,
+                "{intensity}"
+            );
+        }
+        model.background.coefficients_mut()[0] = 5.0;
+        for _ in 0..3 {
+            assert!(model.extract_intensities(&x, &y));
+        }
+        for (found, expected) in model.phases[0]
+            .reflections
+            .iter()
+            .zip(&truth.phases[0].reflections)
+        {
+            let d = model.phases[0].cell().d_spacing(found.hkl).unwrap();
+            let position = 2.0 * (LAMBDA / (2.0 * d)).asin().to_degrees();
+            if position < 19.5 {
+                let ratio = found.intensity / expected.intensity;
+                assert!((ratio - 1.0).abs() < 0.05, "{:?}: {ratio}", found.hkl);
+            }
+        }
     }
 
     #[test]
