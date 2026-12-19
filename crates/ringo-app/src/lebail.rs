@@ -160,7 +160,7 @@ impl LeBailSession {
                     error * s.correlation_factor
                 ));
             }
-            text.push_str(&format!("V\t{}\n", phase.cell().volume()));
+            text.push_str(&format!("volume\t{}\n", phase.cell().volume()));
             let width = outcome.model.width(index).unwrap_or(&phase.width);
             for parameter in WidthParameter::ALL {
                 text.push_str(&format!(
