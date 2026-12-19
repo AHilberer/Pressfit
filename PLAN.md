@@ -311,8 +311,11 @@ Estimation : T10.1 + T10.2 ≈ 2 sessions, T10.3 ≈ 1 à 1,5, T10.4 + T10.5 ≈
 **Hors de la 1.1** (plus tard, peut-être) : Le Bail sur une série de profils ; asymétrie, modèle
 TCH, élargissements anisotropes ; fond par points ; contraintes entre phases ; Rietveld.
 
-**À confirmer avec l'utilisateur avant T10.2** : poids par défaut (1/y_obs proposé) ; une
-référence GSAS-II ou FullProf disponible pour les tests.
+**Poids par défaut** : 1/y_obs (confirmé par l'utilisateur, 2026-12-19). **Référence externe** :
+l'utilisateur n'en a pas ; pistes (2026-12-19) : affinement GSAS-II (scriptable) de
+`gold_dioptas.xy` avec le même modèle que Ringo, ou données publiques du tutoriel Le Bail de
+GSAS-II (saccharose, APS 11-BM, Rwp final ≈ 5,2 %, mais modèle différent : déplacement
+d'échantillon, microdéformation).
 
 ### Reporté à une version ultérieure
 Hors de la version en cours, sur décision de l'utilisateur (2026-12-18). À reprendre seulement à
