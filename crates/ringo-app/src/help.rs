@@ -146,7 +146,7 @@ fn page(ui: &mut egui::Ui, topic: Topic) {
                          refined cell the cell of the crystal.",
                         key(&FIT)
                     ),
-                    "For a pressure series, set the cell on the first profile, then press \
+                    "For a pressure series, set the cell on the first ticked profile, then press \
                      Fit series and look at the results with Series….",
                     "To fit the whole profile at once, with several phases, switch to Le Bail \
                      at the right of the toolbar (see Le Bail fit).",
@@ -380,9 +380,11 @@ fn page(ui: &mut egui::Ui, topic: Topic) {
         Topic::Series => {
             text(
                 ui,
-                "Fit series fits the active crystal on every profile, in the order of the \
+                "Fit series fits the active crystal on the ticked profiles, in the order of the \
                  Profiles panel, with the current fit settings. It starts from the current \
-                 cell of the crystal, so set that cell on the first profile.",
+                 cell of the crystal, so set that cell on the first ticked profile. Untick \
+                 profiles to leave them out, or the first ones to start further down the \
+                 list.",
             );
             table(
                 ui,

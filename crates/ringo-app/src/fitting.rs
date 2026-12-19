@@ -423,7 +423,7 @@ pub enum FitAction {
     CopyCell,
     Copy,
     Export,
-    /// Fit the active crystal on every profile.
+    /// Fit the active crystal on the ticked profiles.
     FitSeries,
     CancelSeries,
     ShowSeries,
@@ -598,8 +598,9 @@ fn series_controls(
                 egui::Button::new("Fit series"),
             )
             .on_hover_text(
-                "Fit the active crystal on every profile, in list order, starting from its \
-                 cell: set it on the first profile",
+                "Fit the active crystal on the ticked profiles, in list order, starting from \
+                 its cell: set it on the first ticked profile. Untick profiles to leave them \
+                 out, or to start further down the list",
             );
         if let Some(reason) = state.can_fit_series {
             button.on_disabled_hover_text(reason);

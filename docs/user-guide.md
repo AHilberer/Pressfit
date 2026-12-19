@@ -29,7 +29,7 @@ form, with the keyboard shortcuts of your platform.
    observed ones.
 4. In the **Fit panel**, tick the lines to use, then **Fit peaks** (Ctrl+F).
 5. Read the refined cell under the table; **Apply to crystal** makes it the crystal's cell.
-6. For a pressure series: set the cell on the first profile, then **Fit series**.
+6. For a pressure series: set the cell on the first ticked profile, then **Fit series**.
 7. Save everything: **File ▸ Save Project** (Ctrl+S).
 
 To fit the whole profile with several phases instead, switch to **Le Bail** at the right of the
@@ -240,9 +240,10 @@ individual lines shows the distortions directly.
 
 ## Series
 
-**Fit series** fits the active crystal on every profile, in the order of the Profiles panel,
-with the current settings. It starts from the current cell of the crystal: set it on the first
-profile beforehand.
+**Fit series** fits the active crystal on the **ticked** profiles, in the order of the Profiles
+panel, with the current settings. It starts from the current cell of the crystal: set it on the
+first ticked profile beforehand. Untick profiles to leave them out of the series; unticking the
+first ones starts the series from a chosen profile.
 
 - **chained** (default): each profile starts from the cell refined on the previous one, so the
   lines are followed along a compression. Profiles are fitted one after the other. A failed

@@ -1423,8 +1423,8 @@ impl RingoApp {
     fn series_blocker(&self) -> Option<&'static str> {
         if self.project_job.is_running() {
             Some("A project is being opened or saved")
-        } else if self.profiles.len() < 2 {
-            Some("Load at least two profiles")
+        } else if self.profiles.iter().filter(|entry| entry.visible).count() < 2 {
+            Some("Tick at least two profiles (the series is the ticked profiles)")
         } else if self.active_crystal.is_none() {
             Some("Add or select a crystal")
         } else {
@@ -1432,7 +1432,8 @@ impl RingoApp {
         }
     }
 
-    /// Fits the active crystal on every profile, in list order, in the background.
+    /// Fits the active crystal on the ticked (visible) profiles, in list order, in the
+    /// background: unticking the first profiles starts the series further on.
     fn start_series(&mut self, ctx: &egui::Context) {
         if self.series_blocker().is_some() || self.fitting() || self.batch_job.is_running() {
             return;
@@ -1452,6 +1453,7 @@ impl RingoApp {
             .profiles
             .iter()
             .enumerate()
+            .filter(|(_, entry)| entry.visible)
             .map(|(index, entry)| BatchProfile {
                 profile: index,
                 x: entry.profile.x().to_vec(),
@@ -1464,7 +1466,7 @@ impl RingoApp {
         self.batch = Some(Arc::new(BatchRun::new(
             crystal_index,
             settings.chaining,
-            (0..profiles.len()).collect(),
+            profiles.iter().map(|profile| profile.profile).collect(),
         )));
         self.batch_job.start(
             ctx,
@@ -3960,7 +3962,9 @@ mod tests {
             app.batch.as_ref().unwrap(),
             reopened.batch.as_ref().unwrap(),
         );
-        assert_eq!(after.done(), 3);
+        // Profile 1 is hidden: the series is profiles 0 and 2, and stays so when reopened.
+        assert_eq!(after.done(), 2);
+        assert_eq!(after.profiles, vec![0, 2]);
         for (a, b) in before.entries.iter().zip(&after.entries) {
             let (a, b) = (a.as_ref().unwrap(), b.as_ref().unwrap());
             assert!(b.refined_cell().is_some());
@@ -4158,6 +4162,33 @@ mod tests {
     /// T5.1 / T5.2: the real gold pattern compressed by 0.3 % per profile over 10 profiles (2.7 %
     /// in all, far beyond the search range): the chained series follows the cell, the table and
     /// the CSV give every profile.
+    /// A series covers the ticked profiles only, in list order: unticking the first ones
+    /// starts it further down the list.
+    #[test]
+    fn series_runs_on_the_ticked_profiles() {
+        let mut app = RingoApp::new(&egui::Context::default());
+        load_compression_series(&mut app, 8, 0.0025);
+        add_from_library(&mut app, "Au");
+        for index in [0, 1, 5] {
+            app.profiles[index].visible = false;
+        }
+        // Set on the first ticked profile.
+        let start = ringo_cryst::UnitCell::cubic(3.977 * (1.0 - 2.0 * 0.0025)).unwrap();
+        app.crystals[0].set_cell(start).unwrap();
+        app.start_series(&egui::Context::default());
+        wait_for_series(&mut app);
+        let batch = app.batch.as_ref().unwrap();
+        assert_eq!(batch.profiles, vec![2, 3, 4, 6, 7]);
+        assert_eq!(batch.done(), 5);
+        assert!(batch.entry_for_profile(0).is_none() && batch.entry_for_profile(5).is_none());
+        // Fewer than two ticked profiles: no series.
+        for entry in &mut app.profiles {
+            entry.visible = false;
+        }
+        app.profiles[3].visible = true;
+        assert!(app.series_blocker().is_some());
+    }
+
     #[test]
     fn series_on_a_compressed_gold_pattern() {
         let ctx = egui::Context::default();
