@@ -2535,9 +2535,7 @@ impl RingoApp {
         ui.heading("Inspector");
         ui.separator();
         // Denser than the rest of the window: many short rows.
-        ui.spacing_mut().item_spacing.y = INSPECTOR_ROW_SPACING;
-        ui.spacing_mut().button_padding.y = 1.0;
-        ui.spacing_mut().interact_size.y = 16.0;
+        crystals::dense_spacing(ui);
         egui::ScrollArea::vertical().show(ui, |ui| {
             if self.active_crystal.is_some() {
                 egui::CollapsingHeader::new(RichText::new("Crystal").strong())
@@ -2656,7 +2654,7 @@ impl RingoApp {
         };
         egui::Grid::new("profile_details")
             .num_columns(2)
-            .spacing([12.0, INSPECTOR_ROW_SPACING])
+            .spacing([12.0, crystals::DENSE_ROW_SPACING])
             .striped(true)
             .show(ui, |ui| {
                 let (first, last) = profile.x_range();
@@ -2917,9 +2915,6 @@ fn file_name(path: &Path) -> String {
 
 /// Vertical gap between the rows of the profile and crystal lists (points).
 const LIST_ROW_SPACING: f32 = 0.0;
-
-/// Vertical space between the rows of the Inspector.
-const INSPECTOR_ROW_SPACING: f32 = 2.0;
 
 /// Colour indicator of a list row, drawn as a `bar` of the given size. A click opens a popup
 /// to change the colour: the `presets` of the palette, then a full picker.

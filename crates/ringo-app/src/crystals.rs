@@ -395,16 +395,27 @@ pub fn parameter_step(cell: &UnitCell, parameter: CellParameter, coarse: bool) -
     }
 }
 
+/// Vertical space between the rows of the dense panels (Inspector, structure editor).
+pub const DENSE_ROW_SPACING: f32 = 3.0;
+
+/// Spacing of the dense panels, which have many short rows: less space between rows and lower
+/// fields and buttons than in the rest of the window.
+pub fn dense_spacing(ui: &mut egui::Ui) {
+    let spacing = ui.spacing_mut();
+    spacing.item_spacing.y = DENSE_ROW_SPACING;
+    spacing.button_padding.y = 2.0;
+    spacing.interact_size.y = 17.0;
+}
+
 /// Editable cell parameters (only the free ones; tied and fixed ones are shown greyed).
 /// Returns the new cell when the user changed something. Fields take the keyboard, a drag, the
 /// mouse wheel (fine, coarse with Shift) and ↑/↓ when focused.
 pub fn cell_editor(ui: &mut egui::Ui, crystal: &Crystal, id: &str) -> Option<UnitCell> {
     let mut changed = None;
     let cell = *crystal.cell();
-    // Row spacing of the surrounding ui (the Inspector is denser than the structure editor).
     egui::Grid::new(id)
         .num_columns(2)
-        .spacing([12.0, ui.spacing().item_spacing.y.min(4.0)])
+        .spacing([12.0, DENSE_ROW_SPACING])
         .show(ui, |ui| {
             for parameter in CellParameter::ALL {
                 let name = ui.label(parameter.label()).id;
@@ -523,6 +534,7 @@ impl StructureEditor {
             .default_pos([300.0, 120.0])
             .default_size([460.0, 420.0])
             .show(ctx, |ui| {
+                dense_spacing(ui);
                 let crystal = &mut session.crystal;
                 egui::Grid::new("structure_header")
                     .num_columns(2)
