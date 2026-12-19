@@ -7,7 +7,8 @@
 //!
 //! What is recorded: the profiles of the session (and whether each is shown), the crystals
 //! (structure, cell, reference and last refined cells, unticked lines, colour, shown), the fit
-//! settings, the last fits and the series. What is not: the view (axis, zoom, offset), the
+//! settings, the last fits and the series, the Le Bail settings (range, excluded regions…) and
+//! result. What is not: the view (axis, zoom, offset), the
 //! selected profile and the active crystal, which are navigation.
 //!
 //! Changes close together form one undo step: while the mouse button is held (dragging a line),
@@ -24,6 +25,7 @@ use crate::app::LoadedProfile;
 use crate::batch::BatchRun;
 use crate::crystals::SessionCrystal;
 use crate::fitting::{FitSession, FitSettings};
+use crate::lebail::{LeBailSession, LeBailUiSettings};
 
 /// Changes closer than this (seconds) form one undo step.
 pub const GROUP_SECONDS: f64 = 0.4;
@@ -163,6 +165,8 @@ pub struct Snapshot {
     pub intensity_options: IntensityOptions,
     pub fit_session: Option<Shared<FitSession>>,
     pub batch: Option<Shared<BatchRun>>,
+    pub le_bail_settings: LeBailUiSettings,
+    pub le_bail_session: Option<Shared<LeBailSession>>,
 }
 
 /// An `Arc` compared by identity.

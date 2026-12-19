@@ -44,9 +44,7 @@ pub struct LeBailUiSettings {
 impl LeBailUiSettings {
     /// True if 2θ (degrees) is in an excluded region.
     pub fn is_excluded(&self, two_theta: f64) -> bool {
-        self.excluded
-            .iter()
-            .any(|&(low, high)| (low..=high).contains(&two_theta))
+        is_in(&self.excluded, two_theta)
     }
 
     /// Adds an excluded region, merged with those it overlaps.
@@ -119,6 +117,11 @@ pub struct LeBailSession {
     pub result: Result<LeBailOutcome, String>,
     /// Calculated profile and difference, on the profile axis.
     pub curves: Vec<FitCurve>,
+    /// Hall symbol of each phase's space group (its cell constraints).
+    pub groups: Vec<String>,
+    /// 2θ range and excluded regions (degrees) the refinement used.
+    pub range: Option<(f64, f64)>,
+    pub excluded: Vec<(f64, f64)>,
     /// Points of the range left out by the excluded regions.
     pub excluded_points: usize,
     /// Lines whose core is in an excluded region ("Au 111"): not fitted, intensity zero.
@@ -170,48 +173,74 @@ impl LeBailSession {
 
 /// Runs the refinement; `progress` is called after each cycle and stops it by returning false.
 pub fn run(input: LeBailInput, progress: impl FnMut(LeBailProgress) -> bool) -> LeBailSession {
-    let crystals = input.phases.iter().map(|p| p.crystal).collect();
-    let names = input.phases.iter().map(|p| p.name.clone()).collect();
-    let (result, curves, excluded_points, unobserved) = match refine(&input, progress) {
-        Ok(refined) => (
-            Ok(refined.outcome),
-            refined.curves,
-            refined.excluded_points,
-            refined.unobserved,
-        ),
-        Err(error) => (Err(error), Vec::new(), 0, Vec::new()),
-    };
-    LeBailSession {
+    let names: Vec<String> = input.phases.iter().map(|p| p.name.clone()).collect();
+    let mut session = LeBailSession {
         profile: input.profile,
-        crystals,
+        crystals: input.phases.iter().map(|p| p.crystal).collect(),
+        groups: input
+            .phases
+            .iter()
+            .map(|p| p.crystal_data.group().hall_symbol().to_owned())
+            .collect(),
+        range: input.settings.range,
+        excluded: input.settings.excluded.clone(),
         names,
-        result,
-        curves,
-        excluded_points,
-        unobserved,
+        result: Err(String::new()),
+        curves: Vec::new(),
+        excluded_points: 0,
+        unobserved: Vec::new(),
+    };
+    session.result = refine(&input, progress);
+    if let Ok(outcome) = &session.result {
+        match derive(outcome, &input.x, &input.y, input.axis, &session) {
+            Ok(derived) => session.set_derived(derived),
+            Err(error) => session.result = Err(error),
+        }
     }
+    session
 }
 
-/// What [`refine`] returns besides errors.
-struct Refined {
-    outcome: LeBailOutcome,
+/// What a result shows besides the model: recomputed from it and the profile, on opening a
+/// project as after a refinement.
+pub struct Derived {
     curves: Vec<FitCurve>,
     excluded_points: usize,
     unobserved: Vec<String>,
 }
 
-fn refine(
-    input: &LeBailInput,
-    progress: impl FnMut(LeBailProgress) -> bool,
-) -> Result<Refined, String> {
-    let wavelength = input.wavelength;
-    // Points on 2θ, sorted (a d axis runs the other way); `order` maps them back.
-    let two_theta: Vec<Option<f64>> = input
-        .x
+impl LeBailSession {
+    fn set_derived(&mut self, derived: Derived) {
+        self.curves = derived.curves;
+        self.excluded_points = derived.excluded_points;
+        self.unobserved = derived.unobserved;
+    }
+
+    /// Fills the curves, excluded points and unobserved lines from the result and the profile.
+    ///
+    /// # Errors
+    /// The profile no longer gives points in the range.
+    pub fn rebuild(&mut self, x: &[f64], y: &[f64], axis: Axis) -> Result<(), String> {
+        if let Ok(outcome) = &self.result {
+            let derived = derive(outcome, x, y, axis, self)?;
+            self.set_derived(derived);
+        }
+        Ok(())
+    }
+}
+
+/// The profile's points inside `range` (2θ, degrees), sorted on 2θ: indices in the profile (a d
+/// axis runs the other way) and their 2θ.
+fn points(
+    x: &[f64],
+    axis: Axis,
+    wavelength: f64,
+    range: Option<(f64, f64)>,
+) -> Result<(Vec<usize>, Vec<f64>), String> {
+    let two_theta: Vec<Option<f64>> = x
         .iter()
-        .map(|&x| convert(x, input.axis, Axis::TwoTheta, Some(wavelength)).ok())
+        .map(|&x| convert(x, axis, Axis::TwoTheta, Some(wavelength)).ok())
         .collect();
-    let mut order: Vec<usize> = (0..input.x.len())
+    let mut order: Vec<usize> = (0..x.len())
         .filter(|&i| two_theta[i].is_some_and(f64::is_finite))
         .collect();
     order.sort_by(|&i, &j| {
@@ -220,24 +249,80 @@ fn refine(
             .total_cmp(&two_theta[j].unwrap_or(0.0))
     });
     order.dedup_by(|j, i| two_theta[*i] == two_theta[*j]);
-    if let Some((low, high)) = input.settings.range {
+    if let Some((low, high)) = range {
         order.retain(|&i| two_theta[i].is_some_and(|t| (low..=high).contains(&t)));
     }
     if order.len() < 10 {
-        return Err(if input.settings.range.is_some() {
+        return Err(if range.is_some() {
             "Too few points in the 2θ range".to_owned()
         } else {
             "Too few points on the 2θ axis".to_owned()
         });
     }
-    let x: Vec<f64> = order.iter().map(|&i| two_theta[i].unwrap_or(0.0)).collect();
+    let values = order.iter().map(|&i| two_theta[i].unwrap_or(0.0)).collect();
+    Ok((order, values))
+}
+
+fn is_in(regions: &[(f64, f64)], two_theta: f64) -> bool {
+    regions
+        .iter()
+        .any(|&(low, high)| (low..=high).contains(&two_theta))
+}
+
+/// Calculated curve and difference (broken over the excluded regions) on the profile axis,
+/// with the excluded points and the lines whose core is excluded.
+fn derive(
+    outcome: &LeBailOutcome,
+    profile_x: &[f64],
+    profile_y: &[f64],
+    axis: Axis,
+    session: &LeBailSession,
+) -> Result<Derived, String> {
+    let (order, x) = points(profile_x, axis, outcome.model.wavelength, session.range)?;
+    let kept = |t: f64| !is_in(&session.excluded, t);
+    let mut calculated = vec![0.0; x.len()];
+    outcome.model.calculate(&x, &mut calculated);
+    let residual = order
+        .iter()
+        .zip(&x)
+        .zip(&calculated)
+        .map(|((&i, &t), c)| if kept(t) { profile_y[i] - c } else { f64::NAN })
+        .collect();
+    let kept_two_theta: Vec<f64> = x.iter().copied().filter(|&t| kept(t)).collect();
+    let unobserved = outcome
+        .model
+        .unobserved_reflections(&kept_two_theta)
+        .into_iter()
+        .map(|(phase, family)| {
+            let hkl = outcome.model.phases[phase].reflections[family].hkl;
+            let name = session.names.get(phase).map_or("?", String::as_str);
+            format!("{name} {}", ringo_cryst::format_hkl(hkl))
+        })
+        .collect();
+    Ok(Derived {
+        curves: vec![FitCurve {
+            x: order.iter().map(|&i| profile_x[i]).collect(),
+            residual,
+            model: calculated,
+        }],
+        excluded_points: x.len() - kept_two_theta.len(),
+        unobserved,
+    })
+}
+
+fn refine(
+    input: &LeBailInput,
+    progress: impl FnMut(LeBailProgress) -> bool,
+) -> Result<LeBailOutcome, String> {
+    let wavelength = input.wavelength;
+    let settings = &input.settings;
+    let (order, x) = points(&input.x, input.axis, wavelength, settings.range)?;
     let y: Vec<f64> = order.iter().map(|&i| input.y[i]).collect();
     let sigma: Option<Vec<f64>> = input
         .sigma
         .as_ref()
         .map(|s| order.iter().map(|&i| s[i]).collect());
     let (low, high) = (x[0], x[x.len() - 1]);
-    let settings = &input.settings;
     let background = ChebyshevBackground::flat(low, high, settings.background_terms, 0.0)
         .ok_or("The profile covers no 2θ range")?;
     let mut model = LeBailModel::new(wavelength, background);
@@ -266,8 +351,7 @@ fn refine(
         model.phases.push(model_phase);
     }
     let kept = |t: f64| !settings.is_excluded(t);
-    let excluded_points = x.iter().filter(|&&t| !kept(t)).count();
-    if x.len() - excluded_points < 10 {
+    if x.iter().filter(|&&t| kept(t)).count() < 10 {
         return Err("Too few points outside the excluded regions".to_owned());
     }
     let data = LeBailData::new(&x, &y, sigma.as_deref(), settings.weighting, kept)
@@ -286,40 +370,7 @@ fn refine(
         fixed,
         ..LeBailSettings::default()
     };
-    let outcome =
-        refine_le_bail(&model, &data, &refinement, progress).map_err(|e| e.to_string())?;
-    let mut calculated = vec![0.0; x.len()];
-    outcome.model.calculate(&x, &mut calculated);
-    // No difference where the points are excluded: the curve breaks there.
-    let residual = x
-        .iter()
-        .zip(y.iter().zip(&calculated))
-        .map(|(&t, (o, c))| if kept(t) { o - c } else { f64::NAN })
-        .collect();
-    let unobserved = outcome
-        .model
-        .unobserved_reflections(data.two_theta())
-        .into_iter()
-        .map(|(phase, family)| {
-            let hkl = outcome.model.phases[phase].reflections[family].hkl;
-            format!(
-                "{} {}",
-                input.phases[phase].name,
-                ringo_cryst::format_hkl(hkl)
-            )
-        })
-        .collect();
-    let curve = FitCurve {
-        x: order.iter().map(|&i| input.x[i]).collect(),
-        residual,
-        model: calculated,
-    };
-    Ok(Refined {
-        outcome,
-        curves: vec![curve],
-        excluded_points,
-        unobserved,
-    })
+    refine_le_bail(&model, &data, &refinement, progress).map_err(|e| e.to_string())
 }
 
 enum Message {

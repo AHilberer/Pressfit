@@ -3,7 +3,7 @@
 //! A project holds the profiles **with their data** (as PDIndexer's `.pdi` files do, so a
 //! project still opens when the `.xy` files have moved; the original path is kept for
 //! information), the crystals of the session, the fit settings, the last peak fits and the
-//! series. Fits are stored as their results (peak parameters and errors), not re-run on opening:
+//! series, and the Le Bail settings and result. Fits are stored as their results (peak parameters and errors), not re-run on opening:
 //! the values shown are those that were saved. The fitted curves and the cell refinement, quick
 //! and fully determined by the stored fits, are recomputed.
 //!
@@ -19,15 +19,20 @@ use std::sync::mpsc;
 
 use anyhow::{Context, anyhow, bail, ensure};
 use eframe::egui::{self, Color32};
-use ringo_core::{Axis, Background, BackgroundKind, FittedPeak, Peak, PeakShape, Profile};
+use ringo_core::{
+    Axis, Background, BackgroundKind, ChebyshevBackground, FittedPeak, Peak, PeakShape, Profile,
+};
 use ringo_cryst::{
-    CellParameter, Crystal, CrystalRecord, IntensityOptions, RefinementWeighting, UnitCell,
+    CellParameter, Crystal, CrystalRecord, IntensityOptions, LeBailModel, LeBailOutcome,
+    LeBailParameter, LeBailPhase, LeBailReflection, LeBailStage, LeBailStatistics, LeBailWeighting,
+    PeakWidth, RefinementWeighting, SpaceGroup, UnitCell, WidthParameter,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::batch::{BatchEntry, BatchRun, Chaining};
 use crate::crystals::SessionCrystal;
 use crate::fitting::{FitRow, FitSession, FitSettings, curves};
+use crate::lebail::{LeBailSession, LeBailUiSettings};
 use crate::prefs::SavedAxis;
 
 /// File extension of projects.
@@ -68,6 +73,13 @@ pub struct ProjectFile {
     fit: Option<FitRecord>,
     #[serde(default)]
     series: Option<SeriesRecord>,
+    /// The fit panel shows the Le Bail mode (added in 1.1; absent before).
+    #[serde(default)]
+    le_bail_mode: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    le_bail_settings: Option<LeBailSettingsRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    le_bail: Option<LeBailRecord>,
 }
 
 /// The session as the application holds it, borrowed for saving.
@@ -85,6 +97,9 @@ pub struct SessionView<'a> {
     pub show_fit_panel: bool,
     pub fit: Option<&'a FitSession>,
     pub series: Option<&'a BatchRun>,
+    pub le_bail_mode: bool,
+    pub le_bail_settings: &'a LeBailUiSettings,
+    pub le_bail: Option<&'a LeBailSession>,
 }
 
 /// A session rebuilt from a project, ready to replace the application's.
@@ -102,6 +117,9 @@ pub struct Session {
     pub show_fit_panel: bool,
     pub fit: Option<FitSession>,
     pub series: Option<BatchRun>,
+    pub le_bail_mode: bool,
+    pub le_bail_settings: LeBailUiSettings,
+    pub le_bail: Option<LeBailSession>,
 }
 
 impl ProjectFile {
@@ -129,6 +147,9 @@ impl ProjectFile {
             show_fit_panel: session.show_fit_panel,
             fit: session.fit.map(FitRecord::new),
             series: session.series.map(SeriesRecord::new),
+            le_bail_mode: session.le_bail_mode,
+            le_bail_settings: Some(session.le_bail_settings.into()),
+            le_bail: session.le_bail.map(LeBailRecord::new),
         }
     }
 
@@ -173,6 +194,17 @@ impl ProjectFile {
             .map(|record| context.series(record))
             .transpose()
             .context("series")?;
+        let le_bail = self
+            .le_bail
+            .map(|record| context.le_bail(record))
+            .transpose()
+            .context("Le Bail result")?;
+        let le_bail_settings = self
+            .le_bail_settings
+            .map(LeBailUiSettings::try_from)
+            .transpose()
+            .context("Le Bail settings")?
+            .unwrap_or_default();
         Ok(Session {
             selected: self.selected.filter(|&i| i < profiles.len()),
             active_crystal: self.active_crystal.filter(|&i| i < crystals.len()),
@@ -192,6 +224,9 @@ impl ProjectFile {
             show_fit_panel: self.show_fit_panel,
             fit,
             series,
+            le_bail_mode: self.le_bail_mode,
+            le_bail_settings,
+            le_bail,
         })
     }
 }
@@ -724,6 +759,47 @@ impl Rebuild<'_> {
         Ok(session)
     }
 
+    fn le_bail(&self, record: LeBailRecord) -> anyhow::Result<LeBailSession> {
+        let (profile, _, _) = self
+            .profiles
+            .get(record.profile)
+            .ok_or_else(|| anyhow!("no profile {}", record.profile + 1))?;
+        if let Some(&crystal) = record.crystals.iter().find(|&&c| c >= self.crystals.len()) {
+            bail!("no crystal {}", crystal + 1);
+        }
+        ensure!(
+            record.names.len() == record.crystals.len()
+                && record.groups.len() == record.crystals.len(),
+            "phases, names and space groups differ in number"
+        );
+        let range = record.range.map(interval).transpose()?;
+        let excluded = record
+            .excluded
+            .into_iter()
+            .map(interval)
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        let result = match record.result {
+            LeBailResultRecord::Refined(outcome) => Ok(outcome.into_outcome(&record.groups)?),
+            LeBailResultRecord::Failed(message) => Err(message),
+        };
+        let mut session = LeBailSession {
+            profile: record.profile,
+            crystals: record.crystals,
+            names: record.names,
+            groups: record.groups,
+            range,
+            excluded,
+            result,
+            curves: Vec::new(),
+            excluded_points: 0,
+            unobserved: Vec::new(),
+        };
+        session
+            .rebuild(profile.x(), profile.y(), profile.axis())
+            .map_err(|e| anyhow!(e))?;
+        Ok(session)
+    }
+
     fn series(&self, record: SeriesRecord) -> anyhow::Result<BatchRun> {
         ensure!(
             record.crystal < self.crystals.len(),
@@ -763,6 +839,366 @@ impl Rebuild<'_> {
             });
         }
         Ok(run)
+    }
+}
+
+/// Settings of the Le Bail panel.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct LeBailSettingsRecord {
+    background_terms: usize,
+    weighting: LeBailWeightingRecord,
+    initial_fwhm: f64,
+    refine_cells: bool,
+    refine_widths: bool,
+    shared_widths: bool,
+    /// 2θ range (degrees); the whole profile when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    range: Option<[f64; 2]>,
+    /// Excluded 2θ regions (degrees).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    excluded: Vec<[f64; 2]>,
+}
+
+impl From<&LeBailUiSettings> for LeBailSettingsRecord {
+    fn from(settings: &LeBailUiSettings) -> Self {
+        Self {
+            background_terms: settings.background_terms,
+            weighting: settings.weighting.into(),
+            initial_fwhm: settings.initial_fwhm,
+            refine_cells: settings.refine_cells,
+            refine_widths: settings.refine_widths,
+            shared_widths: settings.shared_widths,
+            range: settings.range.map(|(low, high)| [low, high]),
+            excluded: settings
+                .excluded
+                .iter()
+                .map(|&(low, high)| [low, high])
+                .collect(),
+        }
+    }
+}
+
+/// A 2θ interval of a project: finite, increasing, within 0–180°.
+fn interval([low, high]: [f64; 2]) -> anyhow::Result<(f64, f64)> {
+    ensure!(
+        low.is_finite() && high.is_finite() && 0.0 <= low && low < high && high <= 180.0,
+        "invalid 2θ interval {low}–{high}"
+    );
+    Ok((low, high))
+}
+
+impl TryFrom<LeBailSettingsRecord> for LeBailUiSettings {
+    type Error = anyhow::Error;
+
+    fn try_from(record: LeBailSettingsRecord) -> anyhow::Result<Self> {
+        ensure!(
+            (1..=20).contains(&record.background_terms),
+            "{} background terms",
+            record.background_terms
+        );
+        ensure!(
+            record.initial_fwhm.is_finite() && record.initial_fwhm > 0.0,
+            "initial FWHM {}",
+            record.initial_fwhm
+        );
+        let mut settings = Self {
+            background_terms: record.background_terms,
+            weighting: record.weighting.into(),
+            initial_fwhm: record.initial_fwhm,
+            refine_cells: record.refine_cells,
+            refine_widths: record.refine_widths,
+            shared_widths: record.shared_widths,
+            range: record.range.map(interval).transpose()?,
+            excluded: Vec::new(),
+        };
+        for region in record.excluded {
+            settings.exclude(interval(region)?);
+        }
+        Ok(settings)
+    }
+}
+
+/// A Le Bail result: the refined model and indices; the curves are recomputed on opening.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct LeBailRecord {
+    profile: usize,
+    /// Crystal of each phase, its name then, and the Hall symbol of its space group.
+    crystals: Vec<usize>,
+    names: Vec<String>,
+    groups: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    range: Option<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    excluded: Vec<[f64; 2]>,
+    result: LeBailResultRecord,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum LeBailResultRecord {
+    Refined(LeBailOutcomeRecord),
+    Failed(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct LeBailOutcomeRecord {
+    wavelength: f64,
+    /// 2θ interval of the Chebyshev polynomial, and its coefficients.
+    background_range: [f64; 2],
+    background: Vec<Real>,
+    peak_window: f64,
+    shared_widths: bool,
+    max_fwhm: f64,
+    phases: Vec<LeBailPhaseRecord>,
+    errors: Vec<(LeBailParameterRecord, Real)>,
+    statistics: LeBailStatisticsRecord,
+    stage_rwp: Vec<(LeBailStageRecord, Real)>,
+    stopped: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct LeBailPhaseRecord {
+    cell: [f64; 6],
+    /// U, V, W, η₀, η₁.
+    width: [Real; 5],
+    reflections: Vec<LeBailReflectionRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct LeBailReflectionRecord {
+    hkl: [i32; 3],
+    multiplicity: usize,
+    intensity: Real,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct LeBailStatisticsRecord {
+    rwp: Real,
+    rp: Real,
+    rexp: Real,
+    reduced_chi2: Real,
+    points: usize,
+    parameters: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum LeBailParameterRecord {
+    Background {
+        order: usize,
+    },
+    Cell {
+        phase: usize,
+        parameter: ParameterRecord,
+    },
+    Width {
+        phase: usize,
+        parameter: WidthRecord,
+    },
+}
+
+impl From<LeBailParameter> for LeBailParameterRecord {
+    fn from(parameter: LeBailParameter) -> Self {
+        match parameter {
+            LeBailParameter::Background(order) => Self::Background { order },
+            LeBailParameter::Cell { phase, parameter } => Self::Cell {
+                phase,
+                parameter: parameter.into(),
+            },
+            LeBailParameter::Width { phase, parameter } => Self::Width {
+                phase,
+                parameter: parameter.into(),
+            },
+        }
+    }
+}
+
+impl From<LeBailParameterRecord> for LeBailParameter {
+    fn from(record: LeBailParameterRecord) -> Self {
+        match record {
+            LeBailParameterRecord::Background { order } => Self::Background(order),
+            LeBailParameterRecord::Cell { phase, parameter } => Self::Cell {
+                phase,
+                parameter: parameter.into(),
+            },
+            LeBailParameterRecord::Width { phase, parameter } => Self::Width {
+                phase,
+                parameter: parameter.into(),
+            },
+        }
+    }
+}
+
+impl LeBailRecord {
+    fn new(session: &LeBailSession) -> Self {
+        let pair = |(low, high): (f64, f64)| [low, high];
+        Self {
+            profile: session.profile,
+            crystals: session.crystals.clone(),
+            names: session.names.clone(),
+            groups: session.groups.clone(),
+            range: session.range.map(pair),
+            excluded: session.excluded.iter().copied().map(pair).collect(),
+            result: match &session.result {
+                Ok(outcome) => LeBailResultRecord::Refined(LeBailOutcomeRecord::new(outcome)),
+                Err(message) => LeBailResultRecord::Failed(message.clone()),
+            },
+        }
+    }
+}
+
+impl LeBailOutcomeRecord {
+    fn new(outcome: &LeBailOutcome) -> Self {
+        let model = &outcome.model;
+        let (low, high) = model.background.range();
+        let s = &outcome.statistics;
+        Self {
+            wavelength: model.wavelength,
+            background_range: [low, high],
+            background: model
+                .background
+                .coefficients()
+                .iter()
+                .copied()
+                .map(Real)
+                .collect(),
+            peak_window: model.peak_window,
+            shared_widths: model.shared_widths,
+            max_fwhm: model.max_fwhm,
+            phases: model
+                .phases
+                .iter()
+                .map(|phase| LeBailPhaseRecord {
+                    cell: phase.cell().parameters(),
+                    width: [
+                        phase.width.u,
+                        phase.width.v,
+                        phase.width.w,
+                        phase.width.eta0,
+                        phase.width.eta1,
+                    ]
+                    .map(Real),
+                    reflections: phase
+                        .reflections
+                        .iter()
+                        .map(|r| LeBailReflectionRecord {
+                            hkl: r.hkl,
+                            multiplicity: r.multiplicity,
+                            intensity: Real(r.intensity),
+                        })
+                        .collect(),
+                })
+                .collect(),
+            errors: outcome
+                .errors
+                .iter()
+                .map(|&(parameter, error)| (parameter.into(), Real(error)))
+                .collect(),
+            statistics: LeBailStatisticsRecord {
+                rwp: Real(s.rwp),
+                rp: Real(s.rp),
+                rexp: Real(s.rexp),
+                reduced_chi2: Real(s.reduced_chi2),
+                points: s.points,
+                parameters: s.parameters,
+            },
+            stage_rwp: outcome
+                .stage_rwp
+                .iter()
+                .map(|&(stage, rwp)| (stage.into(), Real(rwp)))
+                .collect(),
+            stopped: outcome.stopped,
+        }
+    }
+
+    /// The outcome again, phases constrained by their space groups (Hall symbols).
+    fn into_outcome(self, groups: &[String]) -> anyhow::Result<LeBailOutcome> {
+        ensure!(
+            self.phases.len() == groups.len(),
+            "{} phases for {} space groups",
+            self.phases.len(),
+            groups.len()
+        );
+        ensure!(
+            self.wavelength.is_finite() && self.wavelength > 0.0,
+            "wavelength {}",
+            self.wavelength
+        );
+        let [low, high] = self.background_range;
+        let background =
+            ChebyshevBackground::new(low, high, self.background.iter().map(|c| c.0).collect())
+                .ok_or_else(|| anyhow!("invalid background"))?;
+        let mut model = LeBailModel::new(self.wavelength, background);
+        ensure!(
+            self.peak_window.is_finite() && self.peak_window > 0.0,
+            "peak window {}",
+            self.peak_window
+        );
+        model.peak_window = self.peak_window;
+        model.shared_widths = self.shared_widths;
+        model.max_fwhm = self.max_fwhm;
+        for (index, (record, group)) in self.phases.into_iter().zip(groups).enumerate() {
+            let constraints = *SpaceGroup::from_hall_symbol(group)
+                .with_context(|| format!("phase {}", index + 1))?
+                .constraints();
+            let cell = UnitCell::from_parameters(record.cell)
+                .with_context(|| format!("cell of phase {}", index + 1))?;
+            let [u, v, w, eta0, eta1] = record.width.map(|value| value.0);
+            let mut phase = LeBailPhase::new(
+                constraints,
+                &cell,
+                PeakWidth {
+                    u,
+                    v,
+                    w,
+                    eta0,
+                    eta1,
+                },
+            )
+            .with_context(|| format!("phase {}", index + 1))?;
+            phase.reflections = record
+                .reflections
+                .into_iter()
+                .map(|r| LeBailReflection {
+                    hkl: r.hkl,
+                    multiplicity: r.multiplicity,
+                    intensity: r.intensity.0,
+                })
+                .collect();
+            model.phases.push(phase);
+        }
+        let parameters = model.parameters();
+        let errors = self
+            .errors
+            .into_iter()
+            .map(|(parameter, error)| {
+                let parameter = LeBailParameter::from(parameter);
+                ensure!(
+                    parameters.contains(&parameter),
+                    "no parameter {parameter:?} in the model"
+                );
+                Ok((parameter, error.0))
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        let s = self.statistics;
+        Ok(LeBailOutcome {
+            model,
+            errors,
+            statistics: LeBailStatistics {
+                rwp: s.rwp.0,
+                rp: s.rp.0,
+                rexp: s.rexp.0,
+                reduced_chi2: s.reduced_chi2.0,
+                points: s.points,
+                parameters: s.parameters,
+            },
+            stage_rwp: self
+                .stage_rwp
+                .into_iter()
+                .map(|(stage, rwp)| (stage.into(), rwp.0))
+                .collect(),
+            stopped: self.stopped,
+        })
     }
 }
 
@@ -867,6 +1303,27 @@ record_enum!(ChainingRecord, Chaining, {
     Independent = "independent",
 });
 
+record_enum!(LeBailWeightingRecord, LeBailWeighting, {
+    Statistical = "statistical",
+    Uniform = "uniform",
+});
+
+record_enum!(LeBailStageRecord, LeBailStage, {
+    Background = "background",
+    Cell = "cell",
+    Width = "width",
+    Shape = "shape",
+    All = "all",
+});
+
+record_enum!(WidthRecord, WidthParameter, {
+    U = "u",
+    V = "v",
+    W = "w",
+    Eta0 = "eta0",
+    Eta1 = "eta1",
+});
+
 record_enum!(ParameterRecord, CellParameter, {
     A = "a",
     B = "b",
@@ -894,6 +1351,9 @@ mod tests {
             show_fit_panel: false,
             fit: None,
             series: None,
+            le_bail_mode: false,
+            le_bail_settings: &LeBailUiSettings::default(),
+            le_bail: None,
         })
     }
 

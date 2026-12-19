@@ -251,6 +251,8 @@ impl RingoApp {
                 intensity_options: IntensityOptions::default(),
                 fit_session: None,
                 batch: None,
+                le_bail_settings: LeBailUiSettings::default(),
+                le_bail_session: None,
             }),
             navigation_change: false,
             confirm_close: false,
@@ -856,6 +858,9 @@ impl RingoApp {
             show_fit_panel: self.show_fit_panel,
             fit: self.fit_session.as_deref(),
             series: self.batch.as_deref(),
+            le_bail_mode: self.fit_mode == FitMode::LeBail,
+            le_bail_settings: &self.le_bail_settings,
+            le_bail: self.le_bail_session.as_deref(),
         }
     }
 
@@ -985,6 +990,8 @@ impl RingoApp {
             intensity_options: self.intensity_options,
             fit_session: self.fit_session.clone().map(Shared),
             batch: self.batch.clone().map(Shared),
+            le_bail_settings: self.le_bail_settings.clone(),
+            le_bail_session: self.le_bail_session.clone().map(Shared),
         }
     }
 
@@ -1001,6 +1008,11 @@ impl RingoApp {
             && self.intensity_options == snapshot.intensity_options
             && history::same(self.fit_session.as_ref(), snapshot.fit_session.as_ref())
             && history::same(self.batch.as_ref(), snapshot.batch.as_ref())
+            && self.le_bail_settings == snapshot.le_bail_settings
+            && history::same(
+                self.le_bail_session.as_ref(),
+                snapshot.le_bail_session.as_ref(),
+            )
     }
 
     /// Records the changes of this frame in the history (`now` in seconds).
@@ -1080,7 +1092,8 @@ impl RingoApp {
         self.fit_settings = snapshot.fit_settings;
         self.intensity_options = snapshot.intensity_options;
         self.fit_session = snapshot.fit_session.as_ref().map(|s| Arc::clone(&s.0));
-        self.le_bail_session = None;
+        self.le_bail_settings = snapshot.le_bail_settings.clone();
+        self.le_bail_session = snapshot.le_bail_session.as_ref().map(|s| Arc::clone(&s.0));
         self.batch = snapshot.batch.as_ref().map(|s| Arc::clone(&s.0));
         self.hovered_line = None;
         self.pressed_on_line = false;
@@ -1112,7 +1125,14 @@ impl RingoApp {
         self.intensity_options = session.intensity_options;
         self.show_fit_panel = session.show_fit_panel;
         self.fit_session = session.fit.map(Arc::new);
-        self.le_bail_session = None;
+        self.fit_mode = if session.le_bail_mode {
+            FitMode::LeBail
+        } else {
+            FitMode::Peaks
+        };
+        self.le_bail_settings = session.le_bail_settings;
+        self.le_bail_session = session.le_bail.map(Arc::new);
+        self.exclude_mode = false;
         self.batch = session.series.map(Arc::new);
         self.hovered_line = None;
         self.pressed_on_line = false;
@@ -3696,6 +3716,105 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         panic!("the fit did not finish");
+    }
+
+    fn wait_for_le_bail(app: &mut RingoApp) {
+        for _ in 0..3000 {
+            if let Some(session) = app.le_bail_job.poll() {
+                app.finish_le_bail(session);
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("the Le Bail refinement did not finish");
+    }
+
+    /// T10.4: the Le Bail settings (range, excluded regions) and result are undo steps, and a
+    /// project gives them back as saved, curves recomputed.
+    #[test]
+    fn le_bail_in_projects_and_undo() {
+        let ctx = egui::Context::default();
+        let mut app = RingoApp::new(&ctx);
+        let mut now = 0.0;
+        app.load_files(&[corpus("gold_dioptas.xy")]);
+        add_from_library(&mut app, "Au");
+        app.crystals[0]
+            .set_cell(ringo_cryst::UnitCell::cubic(3.977).unwrap())
+            .unwrap();
+        tick(&mut app, &mut now);
+        app.le_bail_settings.range = Some((8.0, 19.0));
+        tick(&mut app, &mut now);
+        app.le_bail_settings.exclude((10.6, 11.0));
+        tick(&mut app, &mut now);
+        app.fit_mode = FitMode::LeBail;
+        app.start_le_bail(&ctx);
+        wait_for_le_bail(&mut app);
+        tick(&mut app, &mut now);
+        let refined = Arc::clone(app.le_bail_session.as_ref().unwrap());
+        assert!(refined.result.is_ok());
+        assert_eq!(refined.unobserved, ["Au 200"]);
+
+        let saved = ProjectFile::from_session(&app.session_view());
+        let path =
+            std::env::temp_dir().join(format!("ringo-test-le-bail-{}.ringo", std::process::id()));
+        project::write(&path, &saved).unwrap();
+        let read = project::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(read, saved);
+        let mut reopened = RingoApp::new(&ctx);
+        reopened.apply_session(read.into_session().unwrap());
+        assert_eq!(ProjectFile::from_session(&reopened.session_view()), saved);
+        assert!(reopened.fit_mode == FitMode::LeBail);
+        assert_eq!(reopened.le_bail_settings, app.le_bail_settings);
+        let after = reopened.le_bail_session.as_ref().unwrap();
+        assert_eq!(after.cell(0), refined.cell(0));
+        // The same curves (NaN residuals over the excluded region on both sides).
+        let (a, b) = (&after.curves[0], &refined.curves[0]);
+        assert_eq!((&a.x, &a.model), (&b.x, &b.model));
+        assert!(
+            a.residual
+                .iter()
+                .zip(&b.residual)
+                .all(|(p, q)| p == q || (p.is_nan() && q.is_nan()))
+        );
+        assert!(a.residual.iter().any(|r| r.is_nan()));
+        assert_eq!(after.unobserved, refined.unobserved);
+        assert_eq!(after.excluded_points, refined.excluded_points);
+        assert_eq!(after.text(), refined.text());
+
+        // Undo walks back through the result, the region and the range.
+        app.undo();
+        assert!(app.le_bail_session.is_none());
+        assert_eq!(app.le_bail_settings.excluded.len(), 1);
+        app.undo();
+        assert!(app.le_bail_settings.excluded.is_empty());
+        assert!(app.le_bail_settings.range.is_some());
+        app.undo();
+        assert_eq!(app.le_bail_settings.range, None);
+        for _ in 0..3 {
+            app.redo();
+        }
+        assert!(Arc::ptr_eq(app.le_bail_session.as_ref().unwrap(), &refined));
+        assert_eq!(app.le_bail_settings.excluded, [(10.6, 11.0)]);
+    }
+
+    /// Projects written before the Le Bail mode open with its default settings.
+    #[test]
+    fn projects_without_le_bail_open() {
+        let ctx = egui::Context::default();
+        let app = RingoApp::new(&ctx);
+        let mut json =
+            serde_json::to_value(ProjectFile::from_session(&app.session_view())).unwrap();
+        let object = json.as_object_mut().unwrap();
+        for key in ["le_bail_mode", "le_bail_settings", "le_bail"] {
+            object.remove(key);
+        }
+        let project: ProjectFile = serde_json::from_value(json).unwrap();
+        let mut reopened = RingoApp::new(&ctx);
+        reopened.apply_session(project.into_session().unwrap());
+        assert!(reopened.fit_mode == FitMode::Peaks);
+        assert_eq!(reopened.le_bail_settings, LeBailUiSettings::default());
+        assert!(reopened.le_bail_session.is_none());
     }
 
     /// A running fit refers to its crystal by its place in the list: no crystal may be removed
