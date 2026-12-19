@@ -684,10 +684,14 @@ fn lines_table(
                         "FWHM",
                         "Area",
                         "Weight",
-                        "R (%)",
                     ] {
                         ui.label(RichText::new(header).strong());
                     }
+                    ui.label(RichText::new("R (%)").strong()).on_hover_text(
+                        "Relative residual of the fit window (PDIndexer's): mean of \
+                         ((I_calc − I_obs) / I_calc)², in %. Lower is better; compare it \
+                         between lines to spot a bad fit",
+                    );
                     ui.end_row();
                     for (i, row) in session.rows.iter().enumerate() {
                         let mut checked = row.checked;
@@ -767,7 +771,13 @@ fn refinement_summary(ui: &mut egui::Ui, session: &FitSession) -> Option<FitActi
                 "{} lines, χ²ᵣ = {:.3e}",
                 refinement.lines.len(),
                 refinement.reduced_chi2
-            ));
+            ))
+            .on_hover_text(
+                "Reduced χ² of the cell refinement: weighted Σ (1/d²_obs − 1/d²_calc)² per \
+                 degree of freedom (lines minus free cell parameters). It measures how well \
+                 one cell places all the lines; its scale depends on the weights, so compare \
+                 it between refinements of the same profile",
+            );
             if !refinement.undetermined.is_empty() {
                 let names: Vec<&str> = refinement.undetermined.iter().map(|p| p.label()).collect();
                 ui.colored_label(

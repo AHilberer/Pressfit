@@ -540,14 +540,37 @@ pub fn le_bail_panel(
                 egui::Grid::new("le_bail_statistics")
                     .spacing([10.0, 2.0])
                     .show(ui, |ui| {
-                        for (name, value) in [
-                            ("Rwp", format!("{:.2} %", s.rwp * 100.0)),
-                            ("Rp", format!("{:.2} %", s.rp * 100.0)),
-                            ("Rexp", format!("{:.2} %", s.rexp * 100.0)),
-                            ("χ²ᵣ", format!("{:.3}", s.reduced_chi2)),
+                        for (name, value, help) in [
+                            (
+                                "Rwp",
+                                format!("{:.2} %", s.rwp * 100.0),
+                                "Weighted profile R: √(Σ w (y_obs − y_calc)² / Σ w y_obs²). \
+                                 The main index of the fit; lower is better",
+                            ),
+                            (
+                                "Rp",
+                                format!("{:.2} %", s.rp * 100.0),
+                                "Profile R: Σ |y_obs − y_calc| / Σ y_obs, without weights",
+                            ),
+                            (
+                                "Rexp",
+                                format!("{:.2} %", s.rexp * 100.0),
+                                "Expected R: the Rwp a perfect model would reach, given the \
+                                 counting noise of the data (meaningful with 1/y or 1/σ² \
+                                 weights)",
+                            ),
+                            (
+                                "χ²ᵣ",
+                                format!("{:.3}", s.reduced_chi2),
+                                "Reduced χ² = (Rwp / Rexp)²: weighted squared misfit per \
+                                 degree of freedom. About 1 when the model fits within the \
+                                 noise; well above 1, the model misses something. With \
+                                 uniform weights it has no absolute scale. The errors on the \
+                                 cells are scaled by √χ²ᵣ",
+                            ),
                         ] {
-                            ui.label(name);
-                            ui.label(value);
+                            ui.label(name).on_hover_text(help);
+                            ui.label(value).on_hover_text(help);
                             ui.end_row();
                         }
                     });
