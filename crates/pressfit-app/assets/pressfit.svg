@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<defs><clipPath id="c"><rect width="256" height="256" rx="56"/></clipPath></defs>
+<rect width="256" height="256" rx="56" fill="#2563EB"/>
+<g clip-path="url(#c)" fill="none" stroke-width="22">
+<circle cx="50" cy="206" r="66" stroke="#FFFFFF"/>
+<circle cx="50" cy="206" r="114" stroke="#FF8A3D"/>
+<circle cx="50" cy="206" r="162" stroke="#FFFFFF"/>
+</g>
+<circle cx="50" cy="206" r="20" fill="#FFFFFF"/>
+</svg>
