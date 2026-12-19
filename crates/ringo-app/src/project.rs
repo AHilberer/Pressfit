@@ -979,6 +979,9 @@ struct LeBailStatisticsRecord {
     reduced_chi2: Real,
     points: usize,
     parameters: usize,
+    /// Missing in projects saved before the factor existed: unknown (NaN) until refined again.
+    #[serde(default)]
+    correlation_factor: Option<Real>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -1099,6 +1102,7 @@ impl LeBailOutcomeRecord {
                 rp: Real(s.rp),
                 rexp: Real(s.rexp),
                 reduced_chi2: Real(s.reduced_chi2),
+                correlation_factor: Some(Real(s.correlation_factor)),
                 points: s.points,
                 parameters: s.parameters,
             },
@@ -1189,6 +1193,7 @@ impl LeBailOutcomeRecord {
                 rp: s.rp.0,
                 rexp: s.rexp.0,
                 reduced_chi2: s.reduced_chi2.0,
+                correlation_factor: s.correlation_factor.map_or(f64::NAN, |k| k.0),
                 points: s.points,
                 parameters: s.parameters,
             },

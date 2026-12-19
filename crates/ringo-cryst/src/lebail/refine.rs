@@ -8,8 +8,10 @@
 //! everything. A stage ends when Rwp stops improving.
 //!
 //! Weights: 1/σ² when the profile gives uncertainties, otherwise 1/y_obs (counting statistics),
-//! or uniform. The errors are scaled by the reduced χ², as in the peak fits: correlated residuals
-//! (always present in a Le Bail fit) make them optimistic all the same.
+//! or uniform. The errors are scaled by the reduced χ², as in the peak fits. Correlated residuals
+//! (always present in a Le Bail fit) make them optimistic all the same: the statistics give a
+//! correction factor for that ([`LeBailStatistics::correlation_factor`], after Bérar & Lelann,
+//! J. Appl. Cryst. 24, 1–5, 1991).
 
 use nalgebra::{DMatrix, DVector};
 use ringo_core::{FitOptions, LeastSquares, levenberg_marquardt};
@@ -140,6 +142,9 @@ pub struct LeBailStatistics {
     pub points: usize,
     /// Number of refined parameters P (the extracted intensities are not counted).
     pub parameters: usize,
+    /// Factor (≥ 1) by which serial correlation of the residuals inflates the errors: multiply
+    /// the errors by it for a more realistic estimate. See [`correlation_factor`].
+    pub correlation_factor: f64,
 }
 
 impl LeBailStatistics {
@@ -157,7 +162,11 @@ impl LeBailStatistics {
             absolute_observed += y.abs();
         }
         let freedom = data.len().saturating_sub(parameters) as f64;
+        let weighted: Vec<f64> = (0..data.len())
+            .map(|i| data.weights[i].sqrt() * (data.observed[i] - calculated[i]))
+            .collect();
         Self {
+            correlation_factor: correlation_factor(&data.two_theta, &weighted),
             rwp: (weighted_residual / weighted_observed).sqrt(),
             rp: absolute_residual / absolute_observed,
             rexp: (freedom / weighted_observed).sqrt(),
@@ -424,6 +433,49 @@ fn least_squares(
     Ok(outcome.errors)
 }
 
+/// Error inflation from the serial correlation of weighted residuals `residuals` at increasing
+/// `two_theta`, in the spirit of Bérar & Lelann (J. Appl. Cryst. 24, 1–5, 1991): neighbouring
+/// points of a profile share the misfit of the same peaks, so they count as fewer independent
+/// observations than there are points, and least-squares errors are too small.
+///
+/// With ρₖ the autocorrelation of the residuals at lag k, the variance of a parameter grows by
+/// 1 + 2 Σ ρₖ (sum over the lags until ρₖ stops being positive); the factor returned is its square
+/// root, at least 1. For residuals correlated as ρₖ = ρᵏ this is √((1 + ρ) / (1 − ρ)); for
+/// independent residuals, 1. Pairs of points across a gap of the data (an excluded region: a 2θ
+/// step over 1.5 times the median step) are not counted.
+#[must_use]
+pub fn correlation_factor(two_theta: &[f64], residuals: &[f64]) -> f64 {
+    let n = two_theta.len().min(residuals.len());
+    if n < 4 {
+        return 1.0;
+    }
+    let mut steps: Vec<f64> = two_theta[..n].windows(2).map(|p| p[1] - p[0]).collect();
+    steps.sort_by(f64::total_cmp);
+    let gap = 1.5 * steps[steps.len() / 2];
+    // Segment of each point: a new one starts after each gap.
+    let mut segment = vec![0usize; n];
+    for i in 1..n {
+        segment[i] = segment[i - 1] + usize::from(two_theta[i] - two_theta[i - 1] > gap);
+    }
+    let c0: f64 = residuals[..n].iter().map(|r| r * r).sum();
+    if c0 <= 0.0 || !c0.is_finite() {
+        return 1.0;
+    }
+    let mut sum = 0.0;
+    for lag in 1..n / 4 {
+        let ck: f64 = (0..n - lag)
+            .filter(|&i| segment[i] == segment[i + lag])
+            .map(|i| residuals[i] * residuals[i + lag])
+            .sum();
+        let rho = ck / c0;
+        if rho <= 0.0 {
+            break;
+        }
+        sum += rho;
+    }
+    (1.0 + 2.0 * sum).max(1.0).sqrt()
+}
+
 /// Allowed range of a parameter. Widths are not bounded: where H² ≤ 0 the model is NaN and the
 /// solver rejects the step.
 fn bounds(parameter: LeBailParameter) -> (f64, f64) {
@@ -664,6 +716,64 @@ mod tests {
         for ((_, a), (_, b)) in found.iter().zip(&expected) {
             assert_relative_eq!(*a, *b, max_relative = 1e-3);
         }
+    }
+
+    /// Gaussian noise from a fixed linear congruential generator (Box-Muller).
+    fn noise(count: usize, seed: u64) -> Vec<f64> {
+        let mut state = seed;
+        let mut uniform = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((state >> 11) as f64 + 0.5) / (1u64 << 53) as f64
+        };
+        (0..count)
+            .map(|_| (-2.0 * uniform().ln()).sqrt() * (std::f64::consts::TAU * uniform()).cos())
+            .collect()
+    }
+
+    #[test]
+    fn correlation_factor_of_known_series() {
+        let n = 20_000;
+        let x: Vec<f64> = (0..n).map(|i| i as f64 * 0.01).collect();
+        // Independent residuals: no inflation (the statistical spread of the sum of the
+        // positive lags is a few percent at this length).
+        let white = noise(n, 7);
+        let k = correlation_factor(&x, &white);
+        assert!((1.0..1.1).contains(&k), "white noise: {k}");
+        // AR(1) residuals, r_i = ρ r_(i−1) + e_i: √((1 + ρ) / (1 − ρ)) = 3 for ρ = 0.8.
+        let mut ar = vec![0.0; n];
+        for i in 1..n {
+            ar[i] = 0.8 * ar[i - 1] + white[i];
+        }
+        let k = correlation_factor(&x, &ar);
+        assert_relative_eq!(k, 3.0, max_relative = 0.1);
+        // Too few points, or no residual: 1.
+        assert_eq!(correlation_factor(&x[..3], &ar[..3]), 1.0);
+        assert_eq!(correlation_factor(&x, &vec![0.0; n]), 1.0);
+    }
+
+    #[test]
+    fn correlation_factor_ignores_gaps() {
+        // The same residual value on each side of a gap would look correlated across it.
+        let mut x: Vec<f64> = (0..400).map(|i| i as f64 * 0.01).collect();
+        x.extend((0..400).map(|i| 10.0 + i as f64 * 0.01));
+        let mut residuals = noise(800, 3);
+        // Pairs straddling the gap at every lag up to 5 are perfectly correlated…
+        for i in 0..5 {
+            residuals[395 + i] = 50.0;
+            residuals[400 + i] = 50.0;
+        }
+        // …but they are not counted: compare with the two halves apart.
+        let joined = correlation_factor(&x, &residuals);
+        let shifted: Vec<f64> = x
+            .iter()
+            .enumerate()
+            .map(|(i, &t)| if i < 400 { t } else { t + 100.0 })
+            .collect();
+        assert_relative_eq!(joined, correlation_factor(&shifted, &residuals));
+        let contiguous: Vec<f64> = (0..800).map(|i| i as f64 * 0.01).collect();
+        assert!(correlation_factor(&contiguous, &residuals) > joined);
     }
 
     #[test]

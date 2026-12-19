@@ -9,5 +9,5 @@ pub use model::{
 };
 pub use refine::{
     LeBailData, LeBailOutcome, LeBailProgress, LeBailSettings, LeBailStage, LeBailStatistics,
-    LeBailWeighting, estimate_background, refine_le_bail,
+    LeBailWeighting, correlation_factor, estimate_background, refine_le_bail,
 };

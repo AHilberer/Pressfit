@@ -140,8 +140,9 @@ impl LeBailSession {
         let outcome = self.result.as_ref().ok()?;
         let s = &outcome.statistics;
         let mut text = format!(
-            "Rwp\t{:.4}\nRp\t{:.4}\nRexp\t{:.4}\nreduced chi2\t{:.4}\npoints\t{}\nparameters\t{}\n",
-            s.rwp, s.rp, s.rexp, s.reduced_chi2, s.points, s.parameters
+            "Rwp\t{:.4}\nRp\t{:.4}\nRexp\t{:.4}\nreduced chi2\t{:.4}\npoints\t{}\nparameters\t{}\n\
+             correlation factor\t{:.3}\n\nparameter\tvalue\terror\terror x correlation factor\n",
+            s.rwp, s.rp, s.rexp, s.reduced_chi2, s.points, s.parameters, s.correlation_factor
         );
         for (index, phase) in outcome.model.phases.iter().enumerate() {
             text.push_str(&format!("\n{}\n", self.names[index]));
@@ -150,11 +151,13 @@ impl LeBailSession {
                     phase: index,
                     parameter,
                 };
+                let error = outcome.error(key).unwrap_or(f64::NAN);
                 text.push_str(&format!(
-                    "{}\t{}\t{}\n",
+                    "{}\t{}\t{}\t{}\n",
                     parameter.label(),
                     phase.cell().get(parameter),
-                    outcome.error(key).unwrap_or(f64::NAN)
+                    error,
+                    error * s.correlation_factor
                 ));
             }
             text.push_str(&format!("V\t{}\n", phase.cell().volume()));
@@ -762,6 +765,15 @@ pub fn le_bail_panel(
                                  uniform weights it has no absolute scale. The errors on the \
                                  cells are scaled by √χ²ᵣ",
                             ),
+                            (
+                                "k",
+                                if s.correlation_factor.is_finite() {
+                                    format!("{:.2}", s.correlation_factor)
+                                } else {
+                                    "n/a".to_owned()
+                                },
+                                CORRELATION_HELP,
+                            ),
                         ] {
                             ui.label(name).on_hover_text(help);
                             ui.label(value).on_hover_text(help);
@@ -808,6 +820,12 @@ fn phase_grid(ui: &mut egui::Ui, index: usize, phase: &LeBailPhase, outcome: &Le
         .spacing([10.0, 2.0])
         .show(ui, |ui| {
             let constraints: &CellConstraints = phase.constraints();
+            let factor = outcome.statistics.correlation_factor;
+            ui.label("");
+            ui.label("");
+            ui.weak("σ").on_hover_text(SIGMA_HELP);
+            ui.weak("k·σ").on_hover_text(CORRELATED_SIGMA_HELP);
+            ui.end_row();
             for parameter in CellParameter::ALL {
                 if !constraints.is_free(parameter) {
                     continue;
@@ -819,11 +837,11 @@ fn phase_grid(ui: &mut egui::Ui, index: usize, phase: &LeBailPhase, outcome: &Le
                 };
                 ui.label(parameter.label());
                 ui.label(format!("{:.digits$}", phase.cell().get(parameter)));
-                ui.label(
-                    outcome
-                        .error(key)
-                        .map_or_else(String::new, |e| format_error(e, digits)),
-                );
+                let error = outcome.error(key);
+                ui.label(error.map_or_else(String::new, |e| format_error(e, digits)))
+                    .on_hover_text(SIGMA_HELP);
+                ui.label(error.map_or_else(String::new, |e| format_error(e * factor, digits)))
+                    .on_hover_text(CORRELATED_SIGMA_HELP);
                 ui.end_row();
             }
             ui.label("V");
@@ -836,6 +854,22 @@ fn phase_grid(ui: &mut egui::Ui, index: usize, phase: &LeBailPhase, outcome: &Le
         w.u, w.v, w.w, w.eta0, w.eta1
     ));
 }
+
+const SIGMA_HELP: &str = "Statistical error (σ) from the least squares, scaled by √χ²ᵣ. It only \
+     says how well the counting noise determines the parameter if the model were exact. It \
+     ignores serial correlation of the residuals and systematic errors (non-hydrostatic strain, \
+     wrong widths, overlaps): the real uncertainty is often several times larger";
+
+const CORRELATED_SIGMA_HELP: &str = "σ multiplied by the correlation factor k (Bérar & Lelann, \
+     J. Appl. Cryst. 24, 1–5, 1991): accounts for neighbouring points sharing the same misfit. \
+     Still a lower bound: distortions that the widths absorb do not show in the residuals. \
+     Compare with the scatter of the peak-by-peak positions";
+
+const CORRELATION_HELP: &str = "Correlation factor k = √(1 + 2 Σ ρⱼ), from the autocorrelation \
+     ρⱼ at lag j of the weighted residuals (Bérar & Lelann, J. Appl. Cryst. 24, 1–5, 1991). About 1 when \
+     the residuals are pure noise; larger when the misfit is structured (peaks badly described). \
+     The k·σ column multiplies the errors by it. Unknown for results saved before it existed: \
+     refine again";
 
 fn format_error(error: f64, digits: usize) -> String {
     if error.is_nan() {

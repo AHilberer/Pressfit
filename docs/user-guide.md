@@ -152,6 +152,31 @@ lines cannot determine (c from hk0 lines only) is reported. **Apply to crystal**
 refined cell as the crystal's cell; **Copy fitted cell** puts the refined parameters and volume
 with their errors on the clipboard, as two tab-separated lines (names, then values).
 
+## Le Bail fit
+
+The **Le Bail** switch at the right of the toolbar fits the whole profile at once: a Chebyshev
+background, then for each visible crystal its cell, its widths (Caglioti U, V, W) and one
+intensity per line. The full description comes with version 1.1.
+
+### Reading the errors
+
+The errors on the cells are **statistical**: they say how precisely the counting noise
+determines a parameter *if the model were exact*. On real high-pressure data they are too small,
+often by a factor of ten or more:
+
+- neighbouring points share the misfit of the same peaks, so a profile holds far fewer
+  independent observations than points;
+- systematic errors do not show in χ²: with non-hydrostatic stress the lines do not share one
+  cell, and the free widths and intensities absorb most of the misfit instead of leaving it in
+  the residuals.
+
+The results give a **correlation factor k** (after Bérar & Lelann, *J. Appl. Cryst.* 24, 1–5,
+1991), computed from the autocorrelation of the weighted residuals, and a **k·σ** column with the
+errors multiplied by it. k is about 1 when the residuals are pure noise and grows when they are
+structured. k·σ is a better estimate than σ, but still a lower bound. For a realistic
+uncertainty, compare with the peak-by-peak refinement: the scatter of the cells given by the
+individual lines shows the distortions directly.
+
 ## Series
 
 **Fit series** fits the active crystal on every profile, in the order of the Profiles panel,
@@ -246,7 +271,8 @@ edited. The interface size is also in **View ▸ Interface size**.
   correlated with the cell. The 2θ scale is the one of the integration; correct the calibration
   there if needed.
 - No processing of the profiles. The background exists only inside each fit window.
-- Peaks are fitted line by line; there is no whole-pattern (Le Bail, Rietveld) refinement.
+- Peaks are fitted line by line, or the whole profile in Le Bail mode; there is no Rietveld
+  refinement.
 - Equations of state and pressure are not part of this version.
 
 ## Troubleshooting

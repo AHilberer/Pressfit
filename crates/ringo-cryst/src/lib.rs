@@ -39,8 +39,8 @@ pub use intensity::{AtomSite, IntensityCalculator, IntensityOptions};
 pub use lebail::{
     CORE_POINTS, DEFAULT_MAX_FWHM, DEFAULT_PEAK_WINDOW, INTENSITY_FLOOR, LeBailData, LeBailModel,
     LeBailOutcome, LeBailParameter, LeBailPhase, LeBailProgress, LeBailReflection, LeBailSettings,
-    LeBailStage, LeBailStatistics, LeBailWeighting, PeakWidth, WidthParameter, estimate_background,
-    refine_le_bail,
+    LeBailStage, LeBailStatistics, LeBailWeighting, PeakWidth, WidthParameter, correlation_factor,
+    estimate_background, refine_le_bail,
 };
 pub use record::{AtomRecord, CrystalRecord};
 pub use refine::{CellRefinement, ObservedLine, RefinedLine, RefinementWeighting, refine_cell};
