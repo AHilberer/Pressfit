@@ -581,6 +581,44 @@ fn excluded_regions(
     action
 }
 
+/// "Model" row: background terms, initial FWHM and weights.
+fn model_controls(ui: &mut egui::Ui, settings: &mut LeBailUiSettings) {
+    let label = ui.label("Background").id;
+    ui.add(
+        egui::DragValue::new(&mut settings.background_terms)
+            .range(1..=20)
+            .suffix(" terms"),
+    )
+    .labelled_by(label)
+    .on_hover_text("Terms of the Chebyshev polynomial of the background");
+    ui.add_space(8.0);
+    let label = ui.label("Initial FWHM").id;
+    ui.add(
+        egui::DragValue::new(&mut settings.initial_fwhm)
+            .speed(0.001)
+            .range(1e-4..=5.0)
+            .suffix("°"),
+    )
+    .labelled_by(label)
+    .on_hover_text("Width of every peak at the start, in 2θ");
+    ui.add_space(8.0);
+    let label = ui.label("Weights").id;
+    egui::ComboBox::from_id_salt("le_bail_weights")
+        .selected_text(weighting_label(settings.weighting))
+        .show_ui(ui, |ui| {
+            for weighting in [LeBailWeighting::Statistical, LeBailWeighting::Uniform] {
+                ui.selectable_value(
+                    &mut settings.weighting,
+                    weighting,
+                    weighting_label(weighting),
+                );
+            }
+        })
+        .response
+        .labelled_by(label)
+        .on_hover_text("1/σ² if the file gives uncertainties, otherwise 1/y (counting statistics)");
+}
+
 /// Settings rows and results.
 pub fn le_bail_panel(
     ui: &mut egui::Ui,
@@ -639,66 +677,49 @@ pub fn le_bail_panel(
             }
         }
     });
-    // Options on their own row, below the button and the status.
-    ui.horizontal_wrapped(|ui| {
-        ui.add_enabled_ui(!state.running, |ui| {
-            range_controls(ui, &mut settings.range, state);
-            ui.separator();
-            let label = ui.label("Background terms").id;
-            ui.add(egui::DragValue::new(&mut settings.background_terms).range(1..=20))
-                .labelled_by(label)
-                .on_hover_text("Terms of the Chebyshev polynomial of the background");
-            let label = ui.label("Weights").id;
-            egui::ComboBox::from_id_salt("le_bail_weights")
-                .selected_text(weighting_label(settings.weighting))
-                .show_ui(ui, |ui| {
-                    for weighting in [LeBailWeighting::Statistical, LeBailWeighting::Uniform] {
-                        ui.selectable_value(
-                            &mut settings.weighting,
-                            weighting,
-                            weighting_label(weighting),
-                        );
+    // Settings below the button and the status, one labelled row per group.
+    ui.add_enabled_ui(!state.running, |ui| {
+        egui::Grid::new("le_bail_settings")
+            .num_columns(2)
+            .spacing([12.0, 4.0])
+            .show(ui, |ui| {
+                ui.weak("Range");
+                ui.horizontal_wrapped(|ui| {
+                    range_controls(ui, &mut settings.range, state);
+                    ui.separator();
+                    if let Some(clicked) =
+                        excluded_regions(ui, &mut settings.excluded, state.exclude_mode)
+                    {
+                        action = Some(clicked);
                     }
-                })
-                .response
-                .labelled_by(label)
-                .on_hover_text(
-                    "1/σ² if the file gives uncertainties, otherwise 1/y (counting statistics)",
-                );
-            let label = ui.label("Initial FWHM").id;
-            ui.add(
-                egui::DragValue::new(&mut settings.initial_fwhm)
-                    .speed(0.001)
-                    .range(1e-4..=5.0)
-                    .suffix("°"),
-            )
-            .labelled_by(label)
-            .on_hover_text("Width of every peak at the start, in 2θ");
-            ui.separator();
-            // Kept together when the row wraps.
-            ui.horizontal(|ui| {
-                ui.label("Free:");
-                ui.checkbox(&mut settings.refine_cells, "cells")
-                    .on_hover_text("Refine the cells (otherwise they stay as set by hand)");
-                ui.checkbox(&mut settings.refine_widths, "widths")
+                });
+                ui.end_row();
+
+                ui.weak("Model");
+                ui.horizontal_wrapped(|ui| {
+                    model_controls(ui, settings);
+                });
+                ui.end_row();
+
+                ui.weak("Free");
+                ui.horizontal_wrapped(|ui| {
+                    ui.checkbox(&mut settings.refine_cells, "cells")
+                        .on_hover_text("Refine the cells (otherwise they stay as set by hand)");
+                    ui.checkbox(&mut settings.refine_widths, "widths")
+                        .on_hover_text(
+                            "Refine U, V, W and η (otherwise every peak keeps the initial FWHM)",
+                        );
+                    ui.add_enabled(
+                        settings.refine_widths,
+                        egui::Checkbox::new(&mut settings.shared_widths, "shared by all phases"),
+                    )
                     .on_hover_text(
-                        "Refine U, V, W and η (otherwise every peak keeps the initial FWHM)",
+                        "One set of U, V, W, η for every phase (instrumental widths). Steadier \
+                         with several strong phases; a weak phase may need its own widths",
                     );
-                ui.checkbox(&mut settings.shared_widths, "Shared widths")
-                    .on_hover_text(
-                        "One set of U, V, W, η for every phase (instrumental widths). Steadier with \
-                     several strong phases; a weak phase may need its own widths",
-                    );
+                });
+                ui.end_row();
             });
-        });
-    });
-    ui.horizontal_wrapped(|ui| {
-        ui.add_enabled_ui(!state.running, |ui| {
-            if let Some(clicked) = excluded_regions(ui, &mut settings.excluded, state.exclude_mode)
-            {
-                action = Some(clicked);
-            }
-        });
     });
     ui.separator();
     let Some(session) = session else {
