@@ -1,4 +1,8 @@
-# Ringo
+<p align="center">
+  <img src="crates/ringo-app/assets/ringo.svg" alt="Ringo icon" width="128">
+</p>
+
+<h1 align="center">Ringo</h1>
 
 Desktop application for synchrotron X-ray powder diffraction: fits the peaks of integrated
 profiles line by line and refines the unit cell of the phases, with errors. Written in Rust
