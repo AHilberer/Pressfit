@@ -1,8 +1,5 @@
 //! Project files (`.ringo`): the whole session in gzip-compressed JSON.
 //!
-//! Files from before the application was renamed (`.pfit`, format `pressfit-project`) are still
-//! read; they are saved as `.ringo`.
-//!
 //! A project holds the profiles **with their data** (as PDIndexer's `.pdi` files do, so a
 //! project still opens when the `.xy` files have moved; the original path is kept for
 //! information), the crystals of the session, the fit settings, the last peak fits and the
@@ -35,24 +32,13 @@ use crate::prefs::SavedAxis;
 
 /// File extension of projects.
 pub const EXTENSION: &str = "ringo";
-/// Extension of projects written under the former name of the application (Pressfit).
-pub const LEGACY_EXTENSION: &str = "pfit";
 /// Written in every project, checked on reading.
 const FORMAT: &str = "ringo-project";
-/// Format written under the former name of the application, same content.
-const LEGACY_FORMAT: &str = "pressfit-project";
 /// Version of the format written by this build.
 pub const VERSION: u32 = 1;
 
-/// Whether `path` names a project file, of this name or of the former one.
+/// Whether `path` names a project file.
 pub fn is_project(path: &Path) -> bool {
-    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-        e.eq_ignore_ascii_case(EXTENSION) || e.eq_ignore_ascii_case(LEGACY_EXTENSION)
-    })
-}
-
-/// Whether `path` ends with the current project extension (a former `.pfit` is saved anew).
-pub fn has_current_extension(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION))
@@ -262,10 +248,7 @@ fn parse(bytes: &[u8]) -> anyhow::Result<ProjectFile> {
     }
     let header: Header =
         serde_json::from_slice(&text).map_err(|_| anyhow!("not a Ringo project"))?;
-    ensure!(
-        header.format == FORMAT || header.format == LEGACY_FORMAT,
-        "not a Ringo project"
-    );
+    ensure!(header.format == FORMAT, "not a Ringo project");
     ensure!(
         header.version <= VERSION,
         "written by a newer version ({}, format {}); this one reads format {VERSION} at most",
@@ -935,17 +918,6 @@ mod tests {
         assert!(error.contains("newer version"), "{error}");
     }
 
-    /// Projects saved under the former name (Pressfit) still open; they are saved as Ringo ones.
-    #[test]
-    fn former_projects_are_read() {
-        let mut text = serde_json::to_value(empty_project()).unwrap();
-        assert_eq!(text["format"], FORMAT);
-        text["format"] = LEGACY_FORMAT.into();
-        text["written_by"] = "Pressfit 0.1.0".into();
-        let project = parse(&serde_json::to_vec(&text).unwrap()).unwrap();
-        assert_eq!(project.format, LEGACY_FORMAT);
-    }
-
     #[test]
     fn non_finite_numbers_round_trip() {
         for value in [
@@ -983,11 +955,7 @@ mod tests {
     fn project_extension_is_recognised() {
         assert!(is_project(Path::new("/data/run 1.ringo")));
         assert!(is_project(Path::new("RUN.RINGO")));
-        assert!(is_project(Path::new("/data/old run.pfit")));
-        assert!(is_project(Path::new("OLD.PFIT")));
         assert!(!is_project(Path::new("run.xy")));
         assert!(!is_project(Path::new("ringo")));
-        assert!(has_current_extension(Path::new("run.ringo")));
-        assert!(!has_current_extension(Path::new("run.pfit")));
     }
 }

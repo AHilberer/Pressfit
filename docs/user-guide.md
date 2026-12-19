@@ -185,8 +185,6 @@ refitting.
 window, or from the command line. A star in the window title marks unsaved changes; Ringo
 asks before closing or opening another project when work would be lost. A project written by
 a newer version of Ringo is refused rather than read wrongly.
-Projects saved before the application was renamed (Pressfit, `.pfit` files) still open; saving
-one writes a `.ringo` file next to it.
 
 **Edit ▸ Undo** (Ctrl+Z) and **Redo** (Ctrl+Shift+Z or Ctrl+Y) cover cells, crystals, ticked
 lines, fit settings, fits, series and loaded profiles. A drag, a run of arrow keys or a whole

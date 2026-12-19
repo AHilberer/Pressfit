@@ -258,7 +258,7 @@ pub enum FileRequest {
     OpenProfiles,
     /// Import crystal structures from CIF files.
     OpenCif,
-    /// Open a project (`.ringo`, or `.pfit` from the former name).
+    /// Open a project (`.ringo`).
     OpenProject,
     /// Save the session as a project, under a suggested file name.
     SaveProject {
@@ -311,16 +311,13 @@ impl FilePicker {
                 FileRequest::OpenProfiles => dialog
                     .set_title("Open integrated profiles")
                     .add_filter("Integrated profiles (.xy)", &["xy", "XY"])
-                    .add_filter("Ringo project (.ringo)", &["ringo", "pfit"])
+                    .add_filter("Ringo project (.ringo)", &["ringo"])
                     .add_filter("All files", &["*"])
                     .pick_files()
                     .unwrap_or_default(),
                 FileRequest::OpenProject => dialog
                     .set_title("Open project")
-                    .add_filter(
-                        "Ringo project (.ringo)",
-                        &["ringo", "RINGO", "pfit", "PFIT"],
-                    )
+                    .add_filter("Ringo project (.ringo)", &["ringo", "RINGO"])
                     .add_filter("All files", &["*"])
                     .pick_file()
                     .into_iter()

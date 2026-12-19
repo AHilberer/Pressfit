@@ -1,8 +1,7 @@
 //! Ringo desktop application entry point.
 //!
 //! Usage: `ringo [FILE ...]`. Files given on the command line are opened at start-up:
-//! profiles (`.xy`), crystal structures (`.cif`) or a project (`.ringo`, or `.pfit` from the
-//! former name, Pressfit).
+//! profiles (`.xy`), crystal structures (`.cif`) or a project (`.ringo`).
 //!
 //! On Linux the window goes through X11 (XWayland on Wayland desktops) because winit 0.30 does
 //! not support dropping files on native Wayland windows. Set `RINGO_WAYLAND=1` to use native
@@ -27,7 +26,6 @@ mod space_group_browser;
 use app::RingoApp;
 
 fn main() -> anyhow::Result<()> {
-    migrate_preferences();
     let files: Vec<std::path::PathBuf> = std::env::args_os().skip(1).map(Into::into).collect();
 
     #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
@@ -64,23 +62,4 @@ fn main() -> anyhow::Result<()> {
         }),
     )
     .map_err(|e| anyhow::anyhow!("cannot start the user interface: {e}"))
-}
-
-/// The application was called Pressfit before 1.0: its preferences (recent files, last folder,
-/// plot settings) are copied once to the folder of the new name. Best effort: on failure Ringo
-/// starts with default preferences.
-fn migrate_preferences() {
-    let (Some(old), Some(new)) = (
-        eframe::storage_dir("pressfit"),
-        eframe::storage_dir("ringo"),
-    ) else {
-        return;
-    };
-    let file = "app.ron";
-    if new.join(file).exists() || !old.join(file).exists() {
-        return;
-    }
-    if std::fs::create_dir_all(&new).is_ok() {
-        let _ = std::fs::copy(old.join(file), new.join(file));
-    }
 }

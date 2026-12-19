@@ -775,10 +775,10 @@ impl RingoApp {
             self.status = Some((StatusKind::Warning, reason.to_owned()));
             return;
         }
-        let file_name = self.project_path.as_deref().map_or_else(
-            || format!("project.{}", project::EXTENSION),
-            |path| file_name(&path.with_extension(project::EXTENSION)),
-        );
+        let file_name = self
+            .project_path
+            .as_deref()
+            .map_or_else(|| format!("project.{}", project::EXTENSION), file_name);
         let directory = self.project_directory();
         self.file_picker
             .open(ctx, directory, FileRequest::SaveProject { file_name });
@@ -794,11 +794,8 @@ impl RingoApp {
             self.status = Some((StatusKind::Warning, "Nothing to save".to_owned()));
             return;
         }
-        // A project from the former name (.pfit) is saved as a .ringo next to it.
-        let path = if project::has_current_extension(&path) {
+        let path = if project::is_project(&path) {
             path
-        } else if project::is_project(&path) {
-            path.with_extension(project::EXTENSION)
         } else {
             let mut name = path.into_os_string();
             name.push(format!(".{}", project::EXTENSION));
