@@ -3011,63 +3011,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e8cf8e6a8aa66ce33f63993ffc4ea4271eb5b0530a9002db8455ea6050c77bfa"
 
 [[package]]
-name = "pressfit-app"
-version = "1.0.0"
-dependencies = [
- "anyhow",
- "approx 0.7.0",
- "eframe",
- "egui_kittest",
- "egui_plot",
- "egui_system_font_provider",
- "flate2",
- "image",
- "pressfit-core",
- "pressfit-cryst",
- "pressfit-io",
- "rfd",
- "serde",
- "serde_json",
- "winit",
- "winresource",
-]
-
-[[package]]
-name = "pressfit-core"
-version = "1.0.0"
-dependencies = [
- "approx 0.7.0",
- "nalgebra",
- "proptest",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "pressfit-cryst"
-version = "1.0.0"
-dependencies = [
- "approx 0.7.0",
- "moyo",
- "nalgebra",
- "phasesmith-crystallography",
- "phasesmith-io",
- "pressfit-core",
- "pressfit-io",
- "serde",
- "thiserror 2.0.21",
- "toml",
-]
-
-[[package]]
-name = "pressfit-io"
-version = "1.0.0"
-dependencies = [
- "approx 0.7.0",
- "pressfit-core",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "proc-macro-crate"
 version = "3.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3317,6 +3260,63 @@ dependencies = [
  "wayland-protocols",
  "web-sys",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ringo-app"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "approx 0.7.0",
+ "eframe",
+ "egui_kittest",
+ "egui_plot",
+ "egui_system_font_provider",
+ "flate2",
+ "image",
+ "rfd",
+ "ringo-core",
+ "ringo-cryst",
+ "ringo-io",
+ "serde",
+ "serde_json",
+ "winit",
+ "winresource",
+]
+
+[[package]]
+name = "ringo-core"
+version = "1.0.0"
+dependencies = [
+ "approx 0.7.0",
+ "nalgebra",
+ "proptest",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ringo-cryst"
+version = "1.0.0"
+dependencies = [
+ "approx 0.7.0",
+ "moyo",
+ "nalgebra",
+ "phasesmith-crystallography",
+ "phasesmith-io",
+ "ringo-core",
+ "ringo-io",
+ "serde",
+ "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
+name = "ringo-io"
+version = "1.0.0"
+dependencies = [
+ "approx 0.7.0",
+ "ringo-core",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

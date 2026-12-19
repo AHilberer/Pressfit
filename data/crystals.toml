@@ -1,6 +1,6 @@
-# Built-in crystal database of Pressfit.
+# Built-in crystal database of Ringo.
 #
-# Each [[crystal]] gives a space group (number or symbol, see pressfit-cryst), the cell (only
+# Each [[crystal]] gives a space group (number or symbol, see ringo-cryst), the cell (only
 # the free parameters are needed: b, c and the angles default to the symmetry of the group) and
 # the atoms of the asymmetric unit. Lengths in Å, B in Å².
 #

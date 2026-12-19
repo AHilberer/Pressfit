@@ -1,10 +1,10 @@
-# Pressfit user guide
+# Ringo user guide
 
-Pressfit fits the peaks of integrated synchrotron X-ray powder diffraction profiles, one line
+Ringo fits the peaks of integrated synchrotron X-ray powder diffraction profiles, one line
 at a time, and refines the unit cell of a crystal from the fitted positions. It works on
 profiles that are already integrated (pyFAI, Dioptas) and never modifies them.
 
-Inside the application, **Help ▸ Pressfit Help** (F1) gives the same information in short
+Inside the application, **Help ▸ Ringo Help** (F1) gives the same information in short
 form, with the keyboard shortcuts of your platform.
 
 - [Typical session](#typical-session)
@@ -34,7 +34,7 @@ form, with the keyboard shortcuts of your platform.
 
 ### Files
 
-Pressfit reads text files with two or three columns (position, intensity, optional
+Ringo reads text files with two or three columns (position, intensity, optional
 uncertainty), separated by spaces, tabs, commas or semicolons. Lines starting with `#` are
 header lines. From the header it takes:
 
@@ -175,16 +175,18 @@ refitting the selected profile updates the series.
 
 ## Projects and undo
 
-A project (`.pfit`) keeps the whole session: the profiles **with their data** (it opens even if
+A project (`.ringo`) keeps the whole session: the profiles **with their data** (it opens even if
 the `.xy` files have moved), the crystals and their cells, the fit settings, the last fit and
 the series. Fits are stored as results: reopening shows the values that were saved, without
 refitting.
 
 **File ▸ Save Project** (Ctrl+S), **Save Project As…** (Ctrl+Shift+S) and **Open Project…**
 (Ctrl+Shift+O). A project also opens with **Open…**, **Open Recent**, by dropping it on the
-window, or from the command line. A star in the window title marks unsaved changes; Pressfit
+window, or from the command line. A star in the window title marks unsaved changes; Ringo
 asks before closing or opening another project when work would be lost. A project written by
-a newer version of Pressfit is refused rather than read wrongly.
+a newer version of Ringo is refused rather than read wrongly.
+Projects saved before the application was renamed (Pressfit, `.pfit` files) still open; saving
+one writes a `.ringo` file next to it.
 
 **Edit ▸ Undo** (Ctrl+Z) and **Redo** (Ctrl+Shift+Z or Ctrl+Y) cover cells, crystals, ticked
 lines, fit settings, fits, series and loaded profiles. A drag, a run of arrow keys or a whole
@@ -251,9 +253,9 @@ edited. The interface size is also in **View ▸ Interface size**.
 
 ## Troubleshooting
 
-- **Dropping files does nothing (Linux, Wayland).** Pressfit runs through X11 (XWayland) by
+- **Dropping files does nothing (Linux, Wayland).** Ringo runs through X11 (XWayland) by
   default because native Wayland windows do not accept dropped files yet. Setting
-  `PRESSFIT_WAYLAND=1` gives a native Wayland window (sharper with fractional scaling) without
+  `RINGO_WAYLAND=1` gives a native Wayland window (sharper with fractional scaling) without
   drag and drop; use **File ▸ Open…** then.
 - **"d sampling is very coarse".** A profile integrated on the d axis over a very wide range
   has too few points per peak at small d. Integrate again over a narrower d range, or on 2θ.

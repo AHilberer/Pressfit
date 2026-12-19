@@ -1,0 +1,20 @@
+[package]
+name = "ringo-io"
+description = "Ringo file input/output: integrated diffraction profiles (.xy) and result export"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+ringo-core.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+approx.workspace = true
+
+[lints]
+workspace = true

@@ -16,7 +16,7 @@ Fins de ligne LF dans les trois fichiers ; aucune colonne d'erreur.
 ### ⚠️ `gold_pyFAI_d.xy` n'est pas exploitable pour un fit
 pyFAI a réparti 2000 points **uniformément en d** entre 0 et ~5400 Å (la limite des très petits
 angles) : un point tous les 2.7 Å. Tous les pics de l'or (d de 0.68 à 2.30 Å) tombent dans le
-**premier point**. Le fichier reste utile pour tester la lecture de l'en-tête `d_A`, et Pressfit
+**premier point**. Le fichier reste utile pour tester la lecture de l'en-tête `d_A`, et Ringo
 devra **avertir** quand le pas en d est trop grossier par rapport aux pics attendus. Pour un vrai
 test en d, il faut réintégrer avec une plage limitée (`radial_range`, par ex. 0.6 → 3 Å).
 
@@ -68,11 +68,11 @@ Moindres carrés **pondérés sur Q = 1/d²** (cubique : Q = (h² + k² + l²) /
   σ(a) = 0.000644 Å, dominée par la dispersion entre raies ;
 - σ(V) = 3a²·σ(a) en cubique.
 
-Recalcul indépendant (Python) : a = 3.976715 ± 0.000644 Å, V = 62.888798 ± 0.030573 Å³. Pressfit
+Recalcul indépendant (Python) : a = 3.976715 ± 0.000644 Å, V = 62.888798 ± 0.030573 Å³. Ringo
 doit retrouver ces valeurs à partir des positions du CSV (test de T4.4), et des positions proches
 à partir de ses propres fits sur `gold_dioptas.xy` (test de T4.3).
 
-Pistes d'amélioration à proposer dans Pressfit (sans changer le comportement par défaut) :
+Pistes d'amélioration à proposer dans Ringo (sans changer le comportement par défaut) :
 pondération par 1/σ² des positions ajustées. Variantes testées sur ces données :
 a = 3.977111 ± 0.000519 Å avec 1/σ_Q², σ_Q propagé depuis « X Err » (σ_Q = 2σ_d/d³,
 σ_d = d·cot θ·σ_θ), ce qui revient au poids de PDIndexer × 1/σ(2θ)² (test de T4.4).
@@ -80,18 +80,18 @@ a = 3.977111 ± 0.000519 Å avec 1/σ_Q², σ_Q propagé depuis « X Err » (σ_
 1/σ(2θ)² directement sur Q, sans propagation, ce qui n'est pas cohérent.* La raie 200 tire la maille vers le haut (a = 3.9817 Å
 seule), probablement par contrainte non hydrostatique.
 
-### Fits de pics de Pressfit comparés à PDIndexer (T4.3)
+### Fits de pics de Ringo comparés à PDIndexer (T4.3)
 Mêmes réglages (pseudo-Voigt symétrique, fenêtre = position calculée du CSV ± 0,1°, fond linéaire,
-poids uniformes). Écart Pressfit − PDIndexer sur les positions :
+poids uniformes). Écart Ringo − PDIndexer sur les positions :
 
 | Raie | 111 | 200 | 220 | 311 | 222 | 400 | 331 | 420 | 422 |
 |---|---|---|---|---|---|---|---|---|---|
 | Δx (10⁻³ °) | +0,02 | +0,65 | +0,02 | +2,4 | +0,36 | +7,9 | +1,2 | +0,69 | +1,5 |
-| Résidu relatif Pressfit / PDIndexer (%) | 0,033 / 0,17 | 0,010 / 0,92 | 0,017 / 0,063 | 0,027 / 0,26 | 0,020 / 0,056 | 0,022 / 0,055 | 0,0016 / 0,025 | 0,013 / 0,058 | 0,0032 / 0,019 |
+| Résidu relatif Ringo / PDIndexer (%) | 0,033 / 0,17 | 0,010 / 0,92 | 0,017 / 0,063 | 0,027 / 0,26 | 0,020 / 0,056 | 0,022 / 0,055 | 0,0016 / 0,025 | 0,013 / 0,058 | 0,0032 / 0,019 |
 
 - 111 et 220 (fortes, isolées) : identiques à l'erreur près.
 - Ailleurs, le critère de PDIndexer lui-même (« Mean squared relative residual », indépendant de
-  l'échelle des intensités) est **plus bas pour Pressfit sur toutes les raies** : PDIndexer garde le
+  l'échelle des intensités) est **plus bas pour Ringo sur toutes les raies** : PDIndexer garde le
   premier de ses onze jeux de valeurs initiales jugé suffisant, pas le meilleur. Sa fenêtre était
   aussi centrée sur la maille du moment, inconnue, et non sur la maille affinée du CSV.
 - La colonne « Intensity » de PDIndexer n'est pas dans les unités du fichier (100 à 230 fois l'aire
@@ -99,8 +99,8 @@ poids uniformes). Écart Pressfit − PDIndexer sur les positions :
   (220 : ~6000 contre 2956) : PDIndexer transforme probablement le profil au chargement. Non élucidé ;
   les intensités ne sont pas comparées.
 
-### Chaîne complète Pressfit (T4.4)
-Maille de départ a = 3.977 Å (réglage manuel), fits Pressfit des 9 raies (réglages de PDIndexer),
+### Chaîne complète Ringo (T4.4)
+Maille de départ a = 3.977 Å (réglage manuel), fits Ringo des 9 raies (réglages de PDIndexer),
 puis affinement par défaut (1/sin²2θ) : **a = 3.976359 ± 0.000591 Å, V = 62.8719 ± 0.0280 Å³**,
 soit 0,55 σ sous PDIndexer. L'écart vient des positions des raies faibles ou larges (voir T4.3).
 

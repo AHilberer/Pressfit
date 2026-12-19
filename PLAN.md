@@ -1,4 +1,4 @@
-# Pressfit — Plan de développement
+# Ringo — Plan de développement
 
 Remplaçant moderne, multiplateforme et écrit en Rust de [PDIndexer](https://github.com/seto77/PDIndexer)
 (C# / WinForms, Windows uniquement, licence MIT), centré sur un usage : **ajuster les pics de
@@ -60,13 +60,13 @@ pas un traitement du profil.
 Workspace Cargo avec un **cœur scientifique sans dépendance graphique**, testable seul :
 
 ```
-pressfit/
+ringo/
 ├── Cargo.toml                 # workspace
 ├── crates/
-│   ├── pressfit-core/         # profils, conversions d'axes, ajustement de pics, EOS
-│   ├── pressfit-cryst/        # maille, groupes d'espace, facteurs de structure, CIF
-│   ├── pressfit-io/           # lecteurs et écrivains de fichiers
-│   └── pressfit-app/          # interface graphique egui (binaire `pressfit`)
+│   ├── ringo-core/         # profils, conversions d'axes, ajustement de pics, EOS
+│   ├── ringo-cryst/        # maille, groupes d'espace, facteurs de structure, CIF
+│   ├── ringo-io/           # lecteurs et écrivains de fichiers
+│   └── ringo-app/          # interface graphique egui (binaire `ringo`)
 ├── data/                      # base cristaux, étalons EOS, facteurs de diffusion (TOML/JSON)
 └── tests/data/                # fichiers d'exemple et valeurs de référence (golden tests)
 ```
@@ -153,7 +153,7 @@ Légende : **Livrable** = ce qui doit exister à la fin ; **Validation** = comme
   symboles « Fm-3m », « P63/mmc », « P 1 21/c 1 », « R-3m:H »… reconnus, nombre de paramètres de maille
   libres fourni. Décision (n° 5 du §4) : **`phasesmith-crystallography` (calculs) + `phasesmith-io`
   (lecteur CIF, recherche des groupes, table `moyo`)**.
-- [x] **T3.1 Maille et groupes d'espace dans `pressfit-cryst`.** Façade sur
+- [x] **T3.1 Maille et groupes d'espace dans `ringo-cryst`.** Façade sur
   `phasesmith-crystallography` (`UnitCell`, `SpaceGroup`) : maille, volume, d(hkl) ; **paramètres libres
   selon le système** (contraintes métriques du groupe : cubique a ; hexagonal a, c ; monoclinique
   a, b, c, β…) ; recherche du groupe par numéro, symbole Hermann-Mauguin court ou complet (avec ou
@@ -205,7 +205,7 @@ Légende : **Livrable** = ce qui doit exister à la fin ; **Validation** = comme
   CSV PDIndexer.
   **Pas de décalage de zéro en 2θ** : sur des données haute pression, ce paramètre est corrélé à la
   maille et fausserait la pression. La 2θ vient de la calibration de l'intégration et n'est jamais
-  affinée par Pressfit.
+  affinée par Ringo.
 - [x] **T4.5 Interface.** Tableau des raies (hkl, calc, obs, FWHM, intensité, poids, résidu, case à
   cocher pour inclure ou exclure une raie), lancement du fit en un raccourci, courbe ajustée et
   résidu superposés, « appliquer la maille au cristal », export CSV et presse-papiers.
@@ -219,7 +219,7 @@ Légende : **Livrable** = ce qui doit exister à la fin ; **Validation** = comme
   automatiques des nouveaux fichiers.
 
 ### Phase 6 — Projet, export et finitions
-- [x] **T6.1 Fichier projet** `.pfit` (JSON compressé) : profils, cristaux, mailles, fits.
+- [x] **T6.1 Fichier projet** `.ringo` (`.pfit` avant le renommage) (JSON compressé) : profils, cristaux, mailles, fits.
 - [ ] ~~**T6.2 Export de figures**~~ **Reportée à une version ultérieure** (décision de
   l'utilisateur, 2026-12-18). SVG/PNG (PDF si possible), copie dans le presse-papiers.
 - [x] **T6.3 Annuler/rétablir**, raccourcis clavier, alerte des modifications non enregistrées.
@@ -268,14 +268,15 @@ structures, caler la maille à la main, ajuster les raies et affiner la maille a
 | 2 | Plateformes | **Linux + Windows** |
 | 3 | Formats d'entrée | **`.xy`** (pyFAI / Dioptas) uniquement |
 | 4 | Automatisation | **Aucune** pour l'instant |
-| 5 | Groupes d'espace | **`phasesmith-crystallography`** (calculs : opérations, extinctions, multiplicités, facteurs de structure, facteurs de diffusion X) **+ `phasesmith-io`** (lecteur CIF, recherche des groupes par symbole, table des 230 groupes via `moyo` 0.15). Mesuré : +4 bibliothèques seulement par rapport à `phasesmith-crystallography` + `moyo`, aucune dépendance tierce de plus, même temps de compilation ; évite d'écrire un lecteur CIF et la recherche de symboles. `moyo` 0.15 est aussi déclaré en direct, à la même version que celle de `phasesmith-io` (pas de doublon), seulement pour lire dans sa table les symboles propres à chaque réglage (PhaseSmith donne « P 21/c » même pour « P 1 1 21/b »). Versions fixées exactement (`=x.y.z`), mises à jour délibérées ; tout passe par `pressfit-cryst`, seul endroit à adapter si PhaseSmith (jeune, v0.9) change. Repli possible : `moyo` + code maison derrière la même façade |
+| 5 | Groupes d'espace | **`phasesmith-crystallography`** (calculs : opérations, extinctions, multiplicités, facteurs de structure, facteurs de diffusion X) **+ `phasesmith-io`** (lecteur CIF, recherche des groupes par symbole, table des 230 groupes via `moyo` 0.15). Mesuré : +4 bibliothèques seulement par rapport à `phasesmith-crystallography` + `moyo`, aucune dépendance tierce de plus, même temps de compilation ; évite d'écrire un lecteur CIF et la recherche de symboles. `moyo` 0.15 est aussi déclaré en direct, à la même version que celle de `phasesmith-io` (pas de doublon), seulement pour lire dans sa table les symboles propres à chaque réglage (PhaseSmith donne « P 21/c » même pour « P 1 1 21/b »). Versions fixées exactement (`=x.y.z`), mises à jour délibérées ; tout passe par `ringo-cryst`, seul endroit à adapter si PhaseSmith (jeune, v0.9) change. Repli possible : `moyo` + code maison derrière la même façade |
 | 6 | Langue de l'interface | **Anglais** |
 | 7 | Licence | **MIT** |
 | 8 | Diffusion du code | **Dépôt public** depuis le 2026-12-19 (privé auparavant), historique et données de test compris |
 | 9 | Pondération des fits | **Poids uniformes** dans chaque fenêtre, erreurs recalées par le χ² réduit. Les intensités pyFAI/Dioptas sont normalisées, pas des comptages, et peuvent être négatives : pas de σ = √I. Une colonne σ fournie par un fichier est conservée pour un usage optionnel futur |
-| 10 | Fichier projet | **Données des profils incluses** dans le `.pfit` (comme les `.pdi` de PDIndexer) : le projet s'ouvre même si les `.xy` ont bougé ; le chemin d'origine est gardé pour information. Les fits sont stockés comme **résultats** (paramètres et erreurs), pas relancés à l'ouverture ; courbes et affinement de maille, entièrement déterminés par les fits, sont recalculés. JSON gzip, format versionné (une version plus récente est refusée) |
-| 12 | Versions publiées | **1.0.0** le 2026-12-19. Version unique dans `[workspace.package]` du `Cargo.toml` racine. Une **version mineure ou majeure** (tag `vX.Y.0`) construit et publie sur la page Releases une AppImage Linux (compilée sous Ubuntu 22.04, glibc ≥ 2.35) et un `.exe` Windows autonome (runtime C statique, sans console) ; une version corrective (`vX.Y.Z`, Z > 0) ne publie rien. Le tag doit correspondre à la version du `Cargo.toml`. Icône : `crates/pressfit-app/assets/` (fenêtre, `.exe`, AppImage). Exécutables non signés |
+| 10 | Fichier projet | **Données des profils incluses** dans le `.ringo` (comme les `.pdi` de PDIndexer) : le projet s'ouvre même si les `.xy` ont bougé ; le chemin d'origine est gardé pour information. Les fits sont stockés comme **résultats** (paramètres et erreurs), pas relancés à l'ouverture ; courbes et affinement de maille, entièrement déterminés par les fits, sont recalculés. JSON gzip, format versionné (une version plus récente est refusée) |
 | 11 | Pression | **Phase 7 (équations d'état, étalons, σ(P), panneau de pression) reportée** à une version ultérieure (décision de l'utilisateur, 2026-12-18) : pas nécessaire pour l'usage actuel. Son contenu est gardé dans « Reporté à une version ultérieure » (§3). La règle « jamais de décalage de zéro en 2θ » reste, pour la justesse des mailles |
+| 12 | Versions publiées | **1.0.0** le 2026-12-19. Version unique dans `[workspace.package]` du `Cargo.toml` racine. Une **version mineure ou majeure** (tag `vX.Y.0`) construit et publie sur la page Releases une AppImage Linux (compilée sous Ubuntu 22.04, glibc ≥ 2.35) et un `.exe` Windows autonome (runtime C statique, sans console) ; une version corrective (`vX.Y.Z`, Z > 0) ne publie rien. Le tag doit correspondre à la version du `Cargo.toml`. Icône : `crates/ringo-app/assets/` (fenêtre, `.exe`, AppImage). Exécutables non signés |
+| 13 | Nom | **Ringo** (décision de l'utilisateur, 2026-12-19, avant la 1.0), à la place de Pressfit. Les projets `.pfit` de l'ancien nom restent lisibles |
 
 Autres décisions de périmètre : X synchrotron uniquement ; pas de prétraitement ni de soustraction
 de fond ; fits pic par pic comme PDIndexer ; **jamais de décalage de zéro en 2θ** ; EOS isothermes ;
@@ -333,3 +334,4 @@ Le Bail / Rietveld peut-être plus tard.
 | 2026-12-19 | Retouche | Couleurs des profils et des cristaux modifiables : un clic sur la barre de couleur d'une ligne ouvre une fenêtre surgissante (palette de la liste, puis sélecteur complet). Chaque changement est une étape d'annulation et est enregistré dans le projet. Guide mis à jour. Test : clic sur la barre puis sur une couleur prédéfinie, dans les deux listes. Prochaine tâche : T9.1 ou phase 8, au choix de l'utilisateur |
 | 2026-12-19 | T9.1 | Version 1.0.0. Workflow `release.yml` : sur un tag `vX.Y.0`, vérifie que le tag correspond au `Cargo.toml`, construit l'AppImage (Ubuntu 22.04, `appimagetool`) et le `.exe` Windows (runtime C statique, pas de console, icône intégrée par `build.rs` + `winresource`), puis crée la release avec notes générées. Lancé à la main, il construit les fichiers sans publier. Icône de l'application (profil à trois pics, barres de raies). README : section Download. Dépôt passé en public le même jour (décision 8). Tag v1.0.0 en attente : l'utilisateur hésite à garder le nom Pressfit. Prochaine tâche : phase 8, au choix de l'utilisateur |
 | 2026-12-19 | Retouche | Nouvelle icône : anneaux de Debye-Scherrer épurés (trois arcs autour du centre du faisceau, en bas à gauche), fond bleu `#2563EB`, anneaux blancs, anneau ajusté orange `#FF8A3D`. Source vectorielle `crates/pressfit-app/assets/pressfit.svg` ; `pressfit.png` (256 px) et `pressfit.ico` (16 à 256 px, chaque taille rendue depuis le SVG) régénérés, chemins inchangés. Prochaine tâche : phase 8, au choix de l'utilisateur |
+| 2026-12-19 | Renommage | L'application s'appelle désormais **Ringo** (décision 13). Crates `ringo-core`, `ringo-cryst`, `ringo-io`, `ringo-app`, binaire `ringo`, variables `RINGO_WAYLAND` et `RINGO_PREVIEW_DIR`, icône `assets/ringo.*`, fichiers publiés `Ringo-<version>-…`. Projets en `.ringo` (format `ringo-project`) ; les `.pfit` (format `pressfit-project`) s'ouvrent toujours et sont enregistrés en `.ringo` à côté (test). Préférences copiées une fois du dossier `pressfit` vers `ringo` au démarrage. Dépôt GitHub renommé `AHilberer/Ringo` (l'ancienne adresse redirige). Les lignes du journal antérieures gardent l'ancien nom. Le dossier local `~/Documents/Pressfit` n'est pas renommé. Prochaine tâche : tag v1.0.0 à la demande de l'utilisateur, puis phase 8 |

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Ringo
+Comment=Peak fitting and cell refinement for synchrotron X-ray diffraction
+Exec=ringo %F
+Icon=ringo
+Terminal=false
+Categories=Education;Science;Physics;

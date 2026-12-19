@@ -8,12 +8,12 @@ edition = "2024"
 rust-version = "1.95"
 license = "MIT"
 authors = ["Antoine Hilberer"]
-repository = "https://github.com/AHilberer/Pressfit"
+repository = "https://github.com/AHilberer/Ringo"
 
 [workspace.dependencies]
-pressfit-core = { path = "crates/pressfit-core" }
-pressfit-io = { path = "crates/pressfit-io" }
-pressfit-cryst = { path = "crates/pressfit-cryst" }
+ringo-core = { path = "crates/ringo-core" }
+ringo-io = { path = "crates/ringo-io" }
+ringo-cryst = { path = "crates/ringo-cryst" }
 # PhaseSmith is young (0.x): exact pins, upgrade deliberately (PLAN.md decision 5).
 phasesmith-crystallography = "=0.9.0"
 phasesmith-io = "=0.9.0"

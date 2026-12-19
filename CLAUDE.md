@@ -1,4 +1,4 @@
-# Pressfit — consignes pour Claude
+# Ringo — consignes pour Claude
 
 Application de bureau Rust/egui qui remplace PDIndexer pour **ajuster des pics de diffraction X
 synchrotron déjà intégrés, affiner une maille** et, plus tard, en déduire la pression.
@@ -36,9 +36,9 @@ synchrotron déjà intégrés, affiner une maille** et, plus tard, en déduire l
 - Noms explicites : `two_theta`, `d_spacing`, `wavelength`, pas d'abréviations obscures.
 
 ## Architecture
-- `crates/pressfit-core` (profils, axes, fits, EOS), `pressfit-cryst` (maille, symétrie, CIF),
-  `pressfit-io` (lecture `.xy`, export) : **aucune dépendance graphique**.
-- `crates/pressfit-app` : seule crate qui dépend d'egui/eframe. Les calculs longs tournent hors du
+- `crates/ringo-core` (profils, axes, fits, EOS), `ringo-cryst` (maille, symétrie, CIF),
+  `ringo-io` (lecture `.xy`, export) : **aucune dépendance graphique**.
+- `crates/ringo-app` : seule crate qui dépend d'egui/eframe. Les calculs longs tournent hors du
   thread de l'interface.
 - Bibliothèques : erreurs typées avec `thiserror`, pas de `panic!`/`unwrap` sur une entrée
   utilisateur ou un fichier. `anyhow` seulement dans l'application.
@@ -60,9 +60,9 @@ Si `cargo` est introuvable : `. "$HOME/.cargo/env"`.
 cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cargo run -p pressfit-app
+cargo run -p ringo-app
 # Aperçu de l'interface en PNG (clair et sombre), sans ouvrir de fenêtre ; GPU nécessaire :
-PRESSFIT_PREVIEW_DIR=<dossier> cargo test -p pressfit-app -- --ignored render_preview
+RINGO_PREVIEW_DIR=<dossier> cargo test -p ringo-app -- --ignored render_preview
 ```
 
 Les trois premières doivent passer avant chaque commit. La CI (GitHub Actions) refait les mêmes

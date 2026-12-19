@@ -1,0 +1,27 @@
+[package]
+name = "ringo-cryst"
+description = "Ringo crystallography: unit cells, space groups, reflection lists, structure factors"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+ringo-core.workspace = true
+nalgebra.workspace = true
+phasesmith-crystallography.workspace = true
+phasesmith-io.workspace = true
+moyo.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+approx.workspace = true
+ringo-io.workspace = true
+
+[lints]
+workspace = true
