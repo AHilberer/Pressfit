@@ -200,6 +200,12 @@ impl RingoApp {
         ctx.all_styles_mut(|style| {
             style.spacing.item_spacing = egui::vec2(8.0, 6.0);
             style.spacing.button_padding = egui::vec2(8.0, 4.0);
+            // The heading style sizes the title bars of the windows: as large as the body text
+            // (egui's 18 px made them stand out). Panel titles keep 18 px (`panel_heading`).
+            style.text_styles.insert(
+                egui::TextStyle::Heading,
+                egui::FontId::proportional(WINDOW_TITLE_SIZE),
+            );
         });
         Self {
             profiles: Vec::new(),
@@ -2391,7 +2397,7 @@ impl RingoApp {
                     }
                 }
             }
-            ui.heading("Profiles");
+            panel_heading(ui, "Profiles");
         });
         ui.separator();
         if self.profiles.is_empty() {
@@ -2443,7 +2449,7 @@ impl RingoApp {
 
     fn crystals_list(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.heading("Crystals");
+            panel_heading(ui, "Crystals");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui
                     .small_button("Import…")
@@ -2532,7 +2538,7 @@ impl RingoApp {
     }
 
     fn inspector_panel(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Inspector");
+        panel_heading(ui, "Inspector");
         ui.separator();
         // Denser than the rest of the window: many short rows.
         crystals::dense_spacing(ui);
@@ -2915,6 +2921,23 @@ fn file_name(path: &Path) -> String {
 
 /// Vertical gap between the rows of the profile and crystal lists (points).
 const LIST_ROW_SPACING: f32 = 0.0;
+
+/// Font size of the window title bars (the heading text style).
+const WINDOW_TITLE_SIZE: f32 = 14.0;
+
+/// Font size of the panel titles ("Profiles", "Inspector", help pages…).
+const PANEL_HEADING_SIZE: f32 = 18.0;
+
+/// Frame of the window title bars: less vertical margin than egui's, so that the bars are no
+/// thicker than the panel headers of the main window.
+pub(crate) fn window_title_frame(ctx: &egui::Context) -> egui::Frame {
+    egui::Frame::window(&ctx.global_style()).inner_margin(egui::Margin::symmetric(8, 3))
+}
+
+/// Title of a panel or page, larger than the window titles.
+pub(crate) fn panel_heading(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    ui.label(RichText::new(text).size(PANEL_HEADING_SIZE))
+}
 
 /// Colour indicator of a list row, drawn as a `bar` of the given size. A click opens a popup
 /// to change the colour: the `presets` of the palette, then a full picker.

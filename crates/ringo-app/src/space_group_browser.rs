@@ -85,6 +85,7 @@ impl SpaceGroupBrowser {
         let mut apply = false;
         let mut open = self.open;
         egui::Window::new("Space Group Browser")
+            .title_frame(crate::app::window_title_frame(ctx))
             .open(&mut open)
             .default_size([780.0, 540.0])
             .resizable(true)

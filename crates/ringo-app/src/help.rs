@@ -71,6 +71,7 @@ impl HelpWindow {
         }
         let mut open = self.open;
         egui::Window::new("Ringo Help")
+            .title_frame(crate::app::window_title_frame(ctx))
             .open(&mut open)
             .default_size([760.0, 520.0])
             .max_width(1000.0)
@@ -92,7 +93,7 @@ impl HelpWindow {
                         .id_salt(self.topic)
                         .auto_shrink(false)
                         .show(ui, |ui| {
-                            ui.heading(self.topic.title());
+                            crate::app::panel_heading(ui, self.topic.title());
                             ui.add_space(6.0);
                             page(ui, self.topic);
                         });

@@ -367,6 +367,7 @@ impl SeriesWindow {
         let mut action = None;
         let mut open = self.open;
         egui::Window::new("Series")
+            .title_frame(crate::app::window_title_frame(ctx))
             .open(&mut open)
             .default_size([900.0, 640.0])
             .resizable(true)
@@ -456,18 +457,27 @@ impl SeriesWindow {
             }
         });
         ui.separator();
-        let height = ((ui.available_height() - 200.0) / 2.0).max(160.0);
-        ui.columns(2, |columns| {
-            if let Some(rank) =
-                self.map_plot(&mut columns[0], batch, &series, axis, selected_rank, height)
-            {
-                action = batch.profiles.get(rank).map(|&p| SeriesAction::Select(p));
-            }
-            if let Some(rank) = self.quantity_plot(&mut columns[1], batch, selected_rank, height) {
-                action = batch.profiles.get(rank).map(|&p| SeriesAction::Select(p));
-            }
-        });
-        ui.separator();
+        // Plots above, table below; the divider between them can be dragged.
+        let default_height = ((ui.available_height() - 200.0) / 2.0).max(160.0) + 8.0;
+        egui::Panel::top("series_plots")
+            .resizable(true)
+            .default_size(default_height)
+            .size_range(120.0..=(ui.available_height() - 80.0).max(121.0))
+            .show(ui, |ui| {
+                let height = (ui.available_height() - 8.0).max(100.0);
+                ui.columns(2, |columns| {
+                    if let Some(rank) =
+                        self.map_plot(&mut columns[0], batch, &series, axis, selected_rank, height)
+                    {
+                        action = batch.profiles.get(rank).map(|&p| SeriesAction::Select(p));
+                    }
+                    if let Some(rank) =
+                        self.quantity_plot(&mut columns[1], batch, selected_rank, height)
+                    {
+                        action = batch.profiles.get(rank).map(|&p| SeriesAction::Select(p));
+                    }
+                });
+            });
         if let Some(rank) = series_grid(ui, batch, &names, &free, selected_rank) {
             action = batch.profiles.get(rank).map(|&p| SeriesAction::Select(p));
         }

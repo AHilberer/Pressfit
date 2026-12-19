@@ -286,6 +286,7 @@ impl LibraryWindow {
         let mut action = None;
         let mut open = self.open;
         egui::Window::new("Crystal library")
+            .title_frame(crate::app::window_title_frame(ctx))
             .open(&mut open)
             .default_pos([260.0, 90.0])
             .default_size([360.0, 420.0])
@@ -530,6 +531,7 @@ impl StructureEditor {
         let mut group_choice: Option<SpaceGroup> = None;
         let mut open = self.open;
         egui::Window::new("Structure")
+            .title_frame(crate::app::window_title_frame(ctx))
             .open(&mut open)
             .default_pos([300.0, 120.0])
             .default_size([460.0, 420.0])

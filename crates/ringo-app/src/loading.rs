@@ -176,7 +176,7 @@ impl MissingInfoDialog {
         let mut action = None;
         egui::Modal::new(egui::Id::unique("missing_info_dialog")).show(ctx, |ui| {
             ui.set_width(380.0);
-            ui.heading("Missing information");
+            crate::app::panel_heading(ui, "Missing information");
             ui.label(egui::RichText::new(file.path.display().to_string()).weak());
             ui.add_space(6.0);
             egui::Grid::new("missing_info_grid")
