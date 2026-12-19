@@ -464,7 +464,11 @@ impl SeriesWindow {
             .default_size(default_height)
             .size_range(120.0..=(ui.available_height() - 80.0).max(121.0))
             .show(ui, |ui| {
-                let height = (ui.available_height() - 8.0).max(100.0);
+                // The panel keeps the size of its contents from one frame to the next: fill it
+                // exactly, or it shrinks a little more every frame after a drag.
+                let full = ui.available_height();
+                ui.set_min_height(full);
+                let height = (full - 8.0).max(100.0);
                 ui.columns(2, |columns| {
                     if let Some(rank) =
                         self.map_plot(&mut columns[0], batch, &series, axis, selected_rank, height)

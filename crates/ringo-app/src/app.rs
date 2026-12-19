@@ -4350,6 +4350,58 @@ mod tests {
     /// Needs a GPU (or a software Vulkan/GL driver), so it is not part of the normal test run:
     /// `cargo test -p ringo-app -- --ignored render_preview`. Images go to
     /// `$RINGO_PREVIEW_DIR`, or `target/preview` by default.
+    /// The divider between the plots and the table of the series window stays where it is
+    /// dropped (it used to creep back a few pixels per frame: the plots were smaller than the
+    /// panel, which keeps the size of its contents).
+    #[test]
+    fn series_divider_stays_where_dropped() {
+        use egui_kittest::kittest::Queryable;
+        let mut app = RingoApp::new(&egui::Context::default());
+        load_compression_series(&mut app, 12, 0.0025);
+        app.selected = Some(5);
+        add_from_library(&mut app, "Au");
+        if let Some(au) = app.active_mut() {
+            au.set_cell(ringo_cryst::UnitCell::cubic(3.977).unwrap())
+                .unwrap();
+        }
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size([1280.0, 800.0])
+            .build_ui_state(
+                |ui, app: &mut RingoApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
+                    app.show(ui);
+                },
+                app,
+            );
+        harness.run();
+        let ctx = harness.ctx.clone();
+        harness.state_mut().start_series(&ctx);
+        wait_for_series(harness.state_mut());
+        harness.state_mut().series_window.open = true;
+        harness.run();
+        // The table header sits just below the divider.
+        let table_top = |h: &egui_kittest::Harness<RingoApp>| h.get_by_label("Lines").rect().top();
+        let before = table_top(&harness);
+        let x = harness.get_by_label("Lines").rect().center().x + 200.0;
+        let start = before - 2.0;
+        harness.drag_at(egui::pos2(x, start));
+        harness.step();
+        for k in 1..=4 {
+            harness.hover_at(egui::pos2(x, start + 10.0 * k as f32));
+            harness.step();
+        }
+        harness.drop_at(egui::pos2(x, start + 40.0));
+        harness.step();
+        let dropped = table_top(&harness);
+        assert!(dropped - before > 20.0, "{before} → {dropped}");
+        for _ in 0..10 {
+            harness.step();
+        }
+        harness.run();
+        assert_eq!(table_top(&harness), dropped);
+    }
+
     #[test]
     #[ignore = "needs a GPU; run by hand to look at the interface"]
     fn render_preview() {
