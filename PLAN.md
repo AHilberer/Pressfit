@@ -313,8 +313,7 @@ positions se déduisent de la maille, seules les largeurs s'y ajouteraient). « 
 - [ ] **Après la 1.1 (idée)** : réajustement raie par raie à partir du modèle Le Bail (position
   observée, σ et a(hkl) par raie ; la dispersion entre raies donne une incertitude réaliste et
   montre les distorsions non hydrostatiques).
-- [ ] **T10.5 Diffusion** : aide intégrée, guide, README (faits), CI Windows, puis version
-  **1.1.0**.
+- [x] **T10.5 Diffusion** : aide intégrée, guide, README, CI Windows, version **1.1.0**.
 
 Estimation : T10.1 + T10.2 ≈ 2 sessions, T10.3 ≈ 1 à 1,5, T10.4 + T10.5 ≈ 1.
 
@@ -447,3 +446,4 @@ Le Bail en 1.1 (décision 14), Rietveld hors périmètre.
 | 2026-12-20 | T10.5 Aide, guide, README | Aide intégrée : page « Le Bail fit » (principe, étapes, réglages, résultats, lecture des erreurs, pas de décalage de zéro), mention dans « Getting started », « Projects and undo » et les raccourcis (Ctrl+F, Échap). Guide : section « Le Bail fit » complète (lancer un ajustement, réglages, résultats, lecture des erreurs), sommaire, session type, projets et annulation, souris et clavier. README : le mode Le Bail dans la présentation. Reste de T10.5 : CI Windows, version 1.1.0, fusion dans `main` et tag (sur accord de l'utilisateur). |
 | 2026-12-20 | Revue du code depuis la 1.0 | Demande de l'utilisateur. Trois corrections : (1) η = η₀ + η₁·2θ n'était pas borné dans le modèle : hors de [0, 1] le pseudo-Voigt avait une part lorentzienne négative (cas du néon du scan 24 : η₀ = 0, η₁ < 0) ; η est maintenant tenu à la borne, sans dérivée ; (2) « Initial FWHM » acceptait jusqu'à 5° alors qu'un pic ne peut dépasser 1° : l'affinement échouait aussitôt avec un message trompeur ; limité à 1° (panneau et projets) et message d'erreur complété ; (3) le facteur de corrélation était recalculé à chaque cycle (coût en N × décalages) : seul Rwp l'est, les statistiques complètes une fois à la fin. Résultats du scan 15 inchangés au 10⁻⁵ Å près. Test : η tenu à 0 donne la gaussienne, dérivées nulles. |
 | 2026-12-20 | Série sur les profils cochés | Demande de l'utilisateur : « Fit series » ne porte plus sur tous les profils mais sur les profils cochés (visibles), dans l'ordre de la liste ; décocher les premiers fait partir la série d'un profil choisi. Il faut au moins deux profils cochés. Infobulle, aide et guide mis à jour. Tests : série sur 5 des 8 profils (0, 1 et 5 décochés), refus avec un seul profil coché ; le test de projet tient compte du profil masqué. |
+| 2026-12-20 | T10.5 Version 1.1.0 | CI Linux et Windows vertes sur `le-bail` (bf06ed6). Version 1.1.0, fusion de `le-bail` dans `main` (avance rapide) et tag `v1.1.0` (accord de l'utilisateur) : la release publie l'AppImage et l'exe. **Phase 10 terminée** (T10.2b, référence GSAS-II, reste en attente de l'accord pour l'installation). |
