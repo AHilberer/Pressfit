@@ -15,7 +15,8 @@ with egui; tested on Linux and Windows.
 - Peak fits (pseudo-Voigt, Pearson VII, symmetric or split) with a local background and
   optional decomposition of overlapping lines; cell refinement on the fitted positions.
 - Le Bail fits of the whole profile, several phases at once: Chebyshev background, Caglioti
-  widths, free intensities, staged refinement, 2θ range and excluded regions.
+  widths, free intensities, staged refinement, 2θ range and excluded regions; JSON export of
+  the whole result, with a script for publication-style plots (`scripts/plot_le_bail.py`).
 - Series of profiles fitted in one go, with maps and plots of the results.
 - Projects that keep the whole session, undo and redo, CSV and CIF export.
 

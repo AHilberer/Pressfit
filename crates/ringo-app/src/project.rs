@@ -789,6 +789,7 @@ impl Rebuild<'_> {
             groups: record.groups,
             range,
             excluded,
+            weighting: record.weighting.map(Into::into),
             result,
             curves: Vec::new(),
             excluded_points: 0,
@@ -931,6 +932,9 @@ struct LeBailRecord {
     range: Option<[f64; 2]>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     excluded: Vec<[f64; 2]>,
+    /// Absent in projects written before it was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    weighting: Option<LeBailWeightingRecord>,
     result: LeBailResultRecord,
 }
 
@@ -1043,6 +1047,7 @@ impl LeBailRecord {
             groups: session.groups.clone(),
             range: session.range.map(pair),
             excluded: session.excluded.iter().copied().map(pair).collect(),
+            weighting: session.weighting.map(Into::into),
             result: match &session.result {
                 Ok(outcome) => LeBailResultRecord::Refined(LeBailOutcomeRecord::new(outcome)),
                 Err(message) => LeBailResultRecord::Failed(message.clone()),

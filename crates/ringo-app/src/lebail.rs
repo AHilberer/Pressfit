@@ -122,6 +122,8 @@ pub struct LeBailSession {
     /// 2θ range and excluded regions (degrees) the refinement used.
     pub range: Option<(f64, f64)>,
     pub excluded: Vec<(f64, f64)>,
+    /// Weights of the refinement; unknown for results saved before it was recorded.
+    pub weighting: Option<LeBailWeighting>,
     /// Points of the range left out by the excluded regions.
     pub excluded_points: usize,
     /// Lines whose core is in an excluded region ("Au 111"): not fitted, intensity zero.
@@ -187,6 +189,7 @@ pub fn run(input: LeBailInput, progress: impl FnMut(LeBailProgress) -> bool) -> 
             .collect(),
         range: input.settings.range,
         excluded: input.settings.excluded.clone(),
+        weighting: Some(input.settings.weighting),
         names,
         result: Err(String::new()),
         curves: Vec::new(),
@@ -233,7 +236,7 @@ impl LeBailSession {
 
 /// The profile's points inside `range` (2θ, degrees), sorted on 2θ: indices in the profile (a d
 /// axis runs the other way) and their 2θ.
-fn points(
+pub(crate) fn points(
     x: &[f64],
     axis: Axis,
     wavelength: f64,
@@ -266,7 +269,7 @@ fn points(
     Ok((order, values))
 }
 
-fn is_in(regions: &[(f64, f64)], two_theta: f64) -> bool {
+pub(crate) fn is_in(regions: &[(f64, f64)], two_theta: f64) -> bool {
     regions
         .iter()
         .any(|&(low, high)| (low..=high).contains(&two_theta))
@@ -454,6 +457,8 @@ pub enum LeBailAction {
     /// Set the refined cell of this phase (index in the session) as the crystal's cell.
     ApplyCell(usize),
     Copy,
+    /// Save the whole result (model, indices, curves) as JSON.
+    Export,
     /// Start or end drawing excluded regions on the plot.
     ToggleExclude,
 }
@@ -777,6 +782,16 @@ pub fn le_bail_panel(
             .clicked()
         {
             action = Some(LeBailAction::Copy);
+        }
+        if ui
+            .small_button("Export…")
+            .on_hover_text(
+                "Save the whole result as JSON: refined model with errors, agreement indices, \
+                 reflections, and the observed, calculated, background and difference curves",
+            )
+            .clicked()
+        {
+            action = Some(LeBailAction::Export);
         }
     });
     if !session.unobserved.is_empty() {

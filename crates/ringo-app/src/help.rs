@@ -367,6 +367,13 @@ fn page(ui: &mut egui::Ui, topic: Topic) {
             );
             text(
                 ui,
+                "Export… saves the whole result as JSON: model with errors, indices, \
+                 reflections, and the observed, calculated, background and difference curves. \
+                 scripts/plot_le_bail.py in the source draws a publication-style figure from \
+                 it.",
+            );
+            text(
+                ui,
                 "These errors are statistical: they assume the model is exact. With \
                  non-hydrostatic stress the lines do not share one cell and the free widths \
                  hide the misfit, so the real uncertainty is larger. Compare with the \
