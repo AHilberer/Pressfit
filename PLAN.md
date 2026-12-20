@@ -4,9 +4,9 @@ Remplaçant moderne, multiplateforme et écrit en Rust de [PDIndexer](https://gi
 (C# / WinForms, Windows uniquement, licence MIT), centré sur un usage : **ajuster les pics de
 diagrammes de diffraction X synchrotron déjà intégrés, affiner la maille et en déduire la pression.**
 
-> **Comment reprendre une session** : ouvrir ce fichier, repérer la première tâche non cochée de la
-> phase en cours, la traiter, cocher la case, puis noter dans le *Journal* (en bas) ce qui a été fait
-> et ce qui reste en suspens. Une tâche = une session de travail raisonnable (quelques heures), avec un
+> **Comment reprendre une session** : ouvrir ce fichier, lire **« Reste à faire »** (début du §3),
+> prendre le premier point de la liste « À faire » (sauf demande contraire), le traiter sur sa
+> branche, puis noter dans le *Journal* (en bas) ce qui a été fait et ce qui reste en suspens. Une tâche = une session de travail raisonnable (quelques heures), avec un
 > livrable testable.
 
 ---
@@ -41,7 +41,7 @@ pas un traitement du profil.
 - Automatisation (macros, CLI, module Python).
 - Traduction de l'interface : elle est en anglais seulement.
 - Affinement du décalage de zéro en 2θ : **exclu volontairement**, pas seulement reporté.
-- Rietveld. L'ajustement **Le Bail** du profil complet est prévu pour la version 1.1 (phase 10,
+- Rietveld. L'ajustement **Le Bail** du profil complet existe depuis la version 1.1 (phase 10,
   décision 14) ; le mode pic par pic, comme dans PDIndexer, reste le mode par défaut.
 
 ### Améliorations visées par rapport à PDIndexer
@@ -104,7 +104,44 @@ Briques envisagées :
 
 ## 3. Feuille de route
 
-Légende : **Livrable** = ce qui doit exister à la fin ; **Validation** = comment on sait que c'est fini.
+### Reste à faire
+
+État : version **1.1.0** publiée (pic par pic, séries, projets, Le Bail multiphase). Les phases
+ci-dessous (0 à 10) sont l'historique ; tout ce qui reste ouvert est ici.
+
+**À faire** (dans l'ordre proposé ; chaque point = une branche et une pull request)
+1. **Réajustement raie par raie après un Le Bail.** Partir du modèle Le Bail (fond, raies voisines
+   et largeurs fixés) et réajuster la position de chaque raie : 2θ observé, σ et a(hkl) par raie.
+   La dispersion entre raies donne une incertitude réaliste sur la maille et montre les
+   distorsions non hydrostatiques ; rendrait utile un export CSV des raies. Environ une session.
+2. **Phase Finder.** Chercher dans la base les phases compatibles avec les pics observés.
+3. **Indexation de mailles inconnues** (type CellFinder/DICVOL). Complexe : à évaluer avant de
+   s'engager.
+
+**En attente d'une décision de l'utilisateur**
+4. **Référence GSAS-II pour le Le Bail.** Affiner `gold_dioptas.xy` dans GSAS-II avec le même
+   modèle que Ringo et consigner les valeurs dans `tests/data/REFERENCE.md`. Demande d'installer
+   pixi (`~/.pixi`) et GSAS-II (`~/gsas2`) : pas encore approuvé. Non bloquant (moteur validé par
+   les tests synthétiques et le scan 15). Autre piste : données publiques du tutoriel Le Bail de
+   GSAS-II (saccharose, APS 11-BM, Rwp final ≈ 5,2 %, modèle différent).
+
+**Reporté** (seulement à la demande de l'utilisateur, décisions du 2026-12-18)
+- **Export de figures** : SVG/PNG (PDF si possible), copie dans le presse-papiers.
+- **Équations d'état et pression** (décision 11) :
+  - modèles BM3, BM4, Vinet, AP2, Keane ; P(V) et inversion V(P) ;
+  - base d'étalons `data/eos.toml` (Au, Pt, NaCl B1/B2, MgO, Ar, Re, Mo, Pb, hBN, Ne…, isotherme
+    300 K, plusieurs références avec DOI) ; validation sur les tableaux publiés et P = 16.033 GPa
+    (Au, Fratanduono21) pour le cas de `REFERENCE.md` ;
+  - propagation σ(V) → σ(P) ;
+  - panneau lié au cristal : P en direct quand on règle ou ajuste les raies, références côte à côte.
+- **Extensions du Le Bail** : sur une série de profils ; asymétrie, modèle TCH, élargissements
+  anisotropes ; fond par points ; contraintes entre phases.
+
+**Abandonné** : suivi en temps réel d'un dossier ; palette de commandes ; export CSV des raies
+Le Bail sans réajustement ; Rietveld (hors périmètre) ; décalage de zéro en 2θ (exclu).
+
+Légende des phases : **Livrable** = ce qui doit exister à la fin ; **Validation** = comment on
+sait que c'est fini.
 
 ### Phase 0 — Fondations
 - [x] **T0.1 Workspace et outillage.** Convertir le squelette en workspace (`crates/*`), édition
@@ -215,12 +252,12 @@ Légende : **Livrable** = ce qui doit exister à la fin ; **Validation** = comme
   n+1), parallélisé quand c'est possible, annulable, avec progression.
 - [x] **T5.2 Interface.** Vue série (carte 2D intensité vs indice, courbes a, V, FWHM vs indice ;
   P quand la phase 7 existera), export CSV.
-- [ ] ~~**T5.3 Suivi en temps réel.**~~ **Abandonnée** (décision de l'utilisateur, 2026-12-17 : inutile pour un outil de post-traitement). Surveillance d'un dossier (`notify`), chargement et analyse
+- ~~**T5.3 Suivi en temps réel.**~~ **Abandonnée** (décision de l'utilisateur, 2026-12-17 : inutile pour un outil de post-traitement). Surveillance d'un dossier (`notify`), chargement et analyse
   automatiques des nouveaux fichiers.
 
 ### Phase 6 — Projet, export et finitions
 - [x] **T6.1 Fichier projet** `.ringo` (JSON compressé) : profils, cristaux, mailles, fits.
-- [ ] ~~**T6.2 Export de figures**~~ **Reportée à une version ultérieure** (décision de
+- ~~**T6.2 Export de figures**~~ **Reportée à une version ultérieure** (décision de
   l'utilisateur, 2026-12-18). SVG/PNG (PDF si possible), copie dans le presse-papiers.
 - [x] **T6.3 Annuler/rétablir**, raccourcis clavier, alerte des modifications non enregistrées.
   Palette de commandes abandonnée (décision de l'utilisateur, 2026-12-18 : peu utile avec si peu
@@ -228,10 +265,8 @@ Légende : **Livrable** = ce qui doit exister à la fin ; **Validation** = comme
 - [x] **T6.4 Aide intégrée** (infobulles, page d'aide) en anglais.
 
 ### Phase 8 — Fonctions avancées
-- [ ] **T8.1** Phase Finder (recherche des phases de la base compatibles avec les pics observés).
-- [ ] **T8.2** Indexation de mailles inconnues (type CellFinder/DICVOL) : complexe, à évaluer.
-- [ ] **T8.3** ~~Le Bail, voire Rietveld~~ : Le Bail **déplacé en phase 10** (décision 14) ;
-  Rietveld reste hors périmètre.
+Phase Finder et indexation de mailles inconnues : voir « Reste à faire ». Le Bail a été fait en
+phase 10 (décision 14) ; Rietveld reste hors périmètre.
 
 ### Phase 9 — Distribution
 - [x] **T9.1** Paquets : AppImage (Linux) et exécutable Windows autonome, construits et publiés
@@ -300,8 +335,7 @@ positions se déduisent de la maille, seules les largeurs s'y ajouteraient). « 
   phase ; deux phases avec recouvrements ; hexagonal ou orthorhombique) dont on retrouve les
   paramètres dans leurs σ ; or du corpus (`gold_dioptas.xy`) dont la maille doit concorder avec la
   maille affinée pic par pic. Référence GSAS-II/FullProf si l'utilisateur en fournit une.
-- [ ] **T10.2b Référence GSAS-II** : affiner `gold_dioptas.xy` dans GSAS-II avec le même modèle
-  et consigner les valeurs dans `REFERENCE.md` (installation de GSAS-II à faire approuver).
+- **T10.2b Référence GSAS-II** : voir « Reste à faire » (en attente).
 - [x] **T10.3 Interface** : interrupteur de mode, panneau Le Bail, tâche de fond, résultats,
   courbes calculée et de différence, barres des phases. Tests kittest : basculer, affiner,
   appliquer la maille.
@@ -310,35 +344,12 @@ positions se déduisent de la maille, seules les largeurs s'y ajouteraient). « 
   optionnels : les projets 1.0 s'ouvrent toujours), annulation. Export CSV des raies abandonné
   (décision de l'utilisateur, 2026-12-19 : sans réajustement individuel, il ne donne que ce que la
   maille et la structure donnent déjà).
-- [ ] **Après la 1.1 (idée)** : réajustement raie par raie à partir du modèle Le Bail (position
-  observée, σ et a(hkl) par raie ; la dispersion entre raies donne une incertitude réaliste et
-  montre les distorsions non hydrostatiques).
 - [x] **T10.5 Diffusion** : aide intégrée, guide, README, CI Windows, version **1.1.0**.
 
 Estimation : T10.1 + T10.2 ≈ 2 sessions, T10.3 ≈ 1 à 1,5, T10.4 + T10.5 ≈ 1.
 
-**Hors de la 1.1** (plus tard, peut-être) : Le Bail sur une série de profils ; asymétrie, modèle
-TCH, élargissements anisotropes ; fond par points ; contraintes entre phases ; Rietveld.
-
-**Poids par défaut** : 1/y_obs (confirmé par l'utilisateur, 2026-12-19). **Référence externe** :
-l'utilisateur n'en a pas ; pistes (2026-12-19) : affinement GSAS-II (scriptable) de
-`gold_dioptas.xy` avec le même modèle que Ringo, ou données publiques du tutoriel Le Bail de
-GSAS-II (saccharose, APS 11-BM, Rwp final ≈ 5,2 %, mais modèle différent : déplacement
-d'échantillon, microdéformation).
-
-### Reporté à une version ultérieure
-Hors de la version en cours, sur décision de l'utilisateur (2026-12-18). À reprendre seulement à
-sa demande (pas de case à cocher : ces tâches ne sont pas « la prochaine tâche »).
-- **T6.2 Export de figures** (voir phase 6).
-- **Ancienne phase 7 — Équations d'état isothermes et pression** (décision 11) :
-  - **T7.1 Modèles.** BM3, BM4, Vinet, AP2, Keane ; P(V) et inversion V(P) numérique.
-  - **T7.2 Base d'étalons.** `data/eos.toml` : Au, Pt, NaCl B1/B2, MgO, Ar, Re, Mo, Pb, hBN, Ne…
-    (paramètres de l'isotherme à 300 K), plusieurs références par étalon, avec DOI.
-    *Validation* : tests contre les tableaux publiés de chaque référence, et P = 16.033 GPa
-    (Au, Fratanduono21) pour le cas de `tests/data/REFERENCE.md`.
-  - **T7.3 Incertitudes.** Propagation σ(V) → σ(P).
-  - **T7.4 Interface EOS.** Panneau lié au cristal sélectionné : P mise à jour en direct quand on
-    glisse ou ajuste les raies, comparaison côte à côte des références.
+**Poids par défaut** : 1/y_obs (confirmé par l'utilisateur, 2026-12-19). Extensions et
+référence externe : voir « Reste à faire ».
 
 **Premier outil utile au laboratoire** = phases 0 → 4 : charger un `.xy`, choisir une ou plusieurs
 structures, caler la maille à la main, ajuster les raies et affiner la maille avec ses erreurs.
@@ -359,7 +370,7 @@ structures, caler la maille à la main, ajuster les raies et affiner la maille a
 | 8 | Diffusion du code | **Dépôt public** depuis le 2026-12-19 (privé auparavant), historique et données de test compris |
 | 9 | Pondération des fits | **Poids uniformes** dans chaque fenêtre, erreurs recalées par le χ² réduit. Les intensités pyFAI/Dioptas sont normalisées, pas des comptages, et peuvent être négatives : pas de σ = √I. Une colonne σ fournie par un fichier est conservée pour un usage optionnel futur |
 | 10 | Fichier projet | **Données des profils incluses** dans le `.ringo` (comme les `.pdi` de PDIndexer) : le projet s'ouvre même si les `.xy` ont bougé ; le chemin d'origine est gardé pour information. Les fits sont stockés comme **résultats** (paramètres et erreurs), pas relancés à l'ouverture ; courbes et affinement de maille, entièrement déterminés par les fits, sont recalculés. JSON gzip, format versionné (une version plus récente est refusée) |
-| 11 | Pression | **Phase 7 (équations d'état, étalons, σ(P), panneau de pression) reportée** à une version ultérieure (décision de l'utilisateur, 2026-12-18) : pas nécessaire pour l'usage actuel. Son contenu est gardé dans « Reporté à une version ultérieure » (§3). La règle « jamais de décalage de zéro en 2θ » reste, pour la justesse des mailles |
+| 11 | Pression | **Phase 7 (équations d'état, étalons, σ(P), panneau de pression) reportée** à une version ultérieure (décision de l'utilisateur, 2026-12-18) : pas nécessaire pour l'usage actuel. Son contenu est gardé dans « Reste à faire », partie « Reporté » (§3). La règle « jamais de décalage de zéro en 2θ » reste, pour la justesse des mailles |
 | 12 | Versions publiées | **1.0.0** le 2026-12-19. Version unique dans `[workspace.package]` du `Cargo.toml` racine. Une **version mineure ou majeure** (tag `vX.Y.0`) construit et publie sur la page Releases une AppImage Linux (compilée sous AlmaLinux 8, glibc ≥ 2.28) et un `.exe` Windows autonome (runtime C statique, sans console) ; une version corrective (`vX.Y.Z`, Z > 0) ne publie rien. Le tag doit correspondre à la version du `Cargo.toml`. Icône : `crates/ringo-app/assets/` (fenêtre, `.exe`, AppImage). Exécutables non signés |
 | 13 | Nom | **Ringo** (décision de l'utilisateur, 2026-12-19, avant la 1.0) |
 | 14 | Le Bail | **Mode Le Bail multiphase** pour la 1.1 (décision de l'utilisateur, 2026-12-19), sur la branche `le-bail`. Interface simple (plus que FullProf) : interrupteur « Peaks / Le Bail », stratégie d'affinement automatique par étapes, réglages fins repliés. Première version : un profil à la fois, pseudo-Voigt avec largeur de Caglioti, fond de Tchebychev, pas de décalage de zéro. Le mode pic par pic reste le défaut. Plan : phase 10 |
@@ -448,3 +459,4 @@ Le Bail en 1.1 (décision 14), Rietveld hors périmètre.
 | 2026-12-20 | Série sur les profils cochés | Demande de l'utilisateur : « Fit series » ne porte plus sur tous les profils mais sur les profils cochés (visibles), dans l'ordre de la liste ; décocher les premiers fait partir la série d'un profil choisi. Il faut au moins deux profils cochés. Infobulle, aide et guide mis à jour. Tests : série sur 5 des 8 profils (0, 1 et 5 décochés), refus avec un seul profil coché ; le test de projet tient compte du profil masqué. |
 | 2026-12-20 | T10.5 Version 1.1.0 | CI Linux et Windows vertes sur `le-bail` (bf06ed6). Version 1.1.0, fusion de `le-bail` dans `main` (avance rapide) et tag `v1.1.0` (accord de l'utilisateur) : la release publie l'AppImage et l'exe. **Phase 10 terminée** (T10.2b, référence GSAS-II, reste en attente de l'accord pour l'installation). |
 | 2026-12-20 | Règle : pull requests | Décision de l'utilisateur : une branche par fonction et une pull request vers `main` en fin de fonction (CI dessus, fusion après validation), consignée dans `CLAUDE.md`. Branche `le-bail` supprimée (entièrement dans `main`). |
+| 2026-12-20 | Plan nettoyé | Demande de l'utilisateur : tout ce qui reste ouvert est regroupé en tête du §3 dans « Reste à faire » (à faire, en attente, reporté, abandonné), sans les anciens numéros ; les cases ouvertes des phases 5, 6, 8 et 10 et l'ancienne section « Reporté à une version ultérieure » y sont fondues. Consigne de reprise de session mise à jour (ici et dans `CLAUDE.md`). |

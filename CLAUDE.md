@@ -4,10 +4,11 @@ Application de bureau Rust/egui qui remplace PDIndexer pour **ajuster des pics d
 synchrotron déjà intégrés, affiner une maille** et, plus tard, en déduire la pression.
 
 ## Démarrer une session
-1. Lire `PLAN.md` : périmètre (§1), décisions (§4), journal (§5). Prendre la première tâche non
-   cochée, sauf demande contraire.
-2. En fin de tâche : cocher la case, ajouter une ligne au journal (date, tâche, ce qui reste),
-   commiter (un commit par tâche), pousser si l'utilisateur l'a demandé, vérifier la CI Linux.
+1. Lire `PLAN.md` : « Reste à faire » (début du §3), périmètre (§1), décisions (§4), journal (§5).
+   Prendre le premier point « À faire », sauf demande contraire.
+2. En fin de tâche : mettre à jour « Reste à faire », ajouter une ligne au journal (date, tâche,
+   ce qui reste), commiter (un commit par tâche), pousser si l'utilisateur l'a demandé, vérifier
+   la CI.
 3. Les valeurs de référence pour les tests sont dans `tests/data/REFERENCE.md`.
 
 ## Langues
