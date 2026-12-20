@@ -17,6 +17,7 @@ mod fitting;
 mod help;
 mod history;
 mod lebail;
+mod lebail_export;
 mod loading;
 mod plot;
 mod prefs;

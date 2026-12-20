@@ -282,6 +282,13 @@ pub enum FileRequest {
         /// Suggested file name.
         file_name: String,
     },
+    /// Save a Le Bail result as JSON.
+    SaveLeBail {
+        /// The JSON, written when the export was asked for.
+        text: String,
+        /// Suggested file name.
+        file_name: String,
+    },
 }
 
 /// Native file dialog run on a background thread so the window keeps repainting.
@@ -345,6 +352,13 @@ impl FilePicker {
                 FileRequest::SaveSeries { file_name } => dialog
                     .set_title("Export series")
                     .add_filter("Comma-separated values (.csv)", &["csv"])
+                    .set_file_name(file_name)
+                    .save_file()
+                    .into_iter()
+                    .collect(),
+                FileRequest::SaveLeBail { file_name, .. } => dialog
+                    .set_title("Export Le Bail result")
+                    .add_filter("JSON (.json)", &["json"])
                     .set_file_name(file_name)
                     .save_file()
                     .into_iter()

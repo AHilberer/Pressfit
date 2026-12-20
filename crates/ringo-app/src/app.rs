@@ -577,7 +577,7 @@ impl RingoApp {
         self.report(report);
     }
 
-    fn save_cif(&mut self, text: &str, path: &Path) {
+    fn save_text(&mut self, text: &str, path: &Path) {
         self.status = Some(match std::fs::write(path, text) {
             Ok(()) => (StatusKind::Info, format!("Saved {}", path.display())),
             Err(e) => (StatusKind::Error, format!("{}: {e}", path.display())),
@@ -1162,9 +1162,9 @@ impl RingoApp {
                 // Save As cancelled: no longer closing after the save.
                 None => self.close_after_save = false,
             },
-            FileRequest::SaveCif { text, .. } => {
+            FileRequest::SaveCif { text, .. } | FileRequest::SaveLeBail { text, .. } => {
                 if let Some(path) = files.first() {
-                    self.save_cif(&text, path);
+                    self.save_text(&text, path);
                 }
             }
             FileRequest::SaveFitTable { .. } => {
@@ -1313,7 +1313,28 @@ impl RingoApp {
                     self.status = Some((StatusKind::Info, "Le Bail results copied".to_owned()));
                 }
             }
+            LeBailAction::Export => match self.le_bail_export_request() {
+                Ok(request) => self.file_picker.open(ctx, self.last_dir.clone(), request),
+                Err(e) => self.status = Some((StatusKind::Error, format!("Le Bail export: {e}"))),
+            },
         }
+    }
+
+    /// The JSON is written when the export is asked for: the result may change while the file
+    /// dialog is open.
+    fn le_bail_export_request(&self) -> Result<FileRequest, String> {
+        let session = self.le_bail_session.as_ref().ok_or("no result")?;
+        let profile = &self
+            .profiles
+            .get(session.profile)
+            .ok_or("the profile is gone")?
+            .profile;
+        let export = crate::lebail_export::export(session, profile)?;
+        let text = serde_json::to_string_pretty(&export).map_err(|e| e.to_string())?;
+        Ok(FileRequest::SaveLeBail {
+            text,
+            file_name: format!("{}_le_bail.json", file_stem(profile.name())),
+        })
     }
 
     /// Fits the ticked lines of the active crystal on the selected profile, in the background.

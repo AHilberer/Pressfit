@@ -215,6 +215,27 @@ Then one row per phase: its free cell parameters, its volume, the range of FWHM 
 of its lines in the fit range (U, V, W, η₀, η₁ in the tooltip), and **Apply**. **Copy** puts
 everything on the clipboard, tab-separated, with σ and k·σ in separate columns.
 
+**Export…** saves the whole result as a JSON file: the profile (name, file, wavelength), the
+settings of the refinement, the agreement indices (R in percent), the background coefficients,
+and for each phase its space group, its cell and volume, its widths (each value with σ and k·σ),
+and its reflections (hkl, multiplicity, d, 2θ, FWHM, η, extracted intensity). It also holds the
+curves of the plot point by point on 2θ: observed, calculated, background, each phase alone, and
+the difference (`null` in the excluded regions). Undefined values are `null`.
+
+`scripts/plot_le_bail.py` draws a figure from that file in the usual style of publications
+(observed points, calculated profile, one row of reflection ticks per phase, difference below;
+needs Python with numpy and matplotlib):
+
+```sh
+python scripts/plot_le_bail.py run_le_bail.json                  # opens a window
+python scripts/plot_le_bail.py run_le_bail.json -o figure.pdf    # pdf, svg, png…
+python scripts/plot_le_bail.py run_le_bail.json --axis q --range 1.5 6 --phases
+```
+
+`--axis` chooses 2θ, d or q, `--range` the window shown, `--phases` adds each phase's
+contribution, `--no-background` and `--no-stats` hide the background and the indices; `--help`
+lists the rest.
+
 The settings, the excluded regions and the result are saved in the project and are part of the
 undo history.
 
