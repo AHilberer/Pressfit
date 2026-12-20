@@ -3264,7 +3264,7 @@ dependencies = [
 
 [[package]]
 name = "ringo-app"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "approx 0.7.0",
@@ -3286,7 +3286,7 @@ dependencies = [
 
 [[package]]
 name = "ringo-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "approx 0.7.0",
  "nalgebra",
@@ -3296,7 +3296,7 @@ dependencies = [
 
 [[package]]
 name = "ringo-cryst"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "approx 0.7.0",
  "moyo",
@@ -3312,7 +3312,7 @@ dependencies = [
 
 [[package]]
 name = "ringo-io"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "approx 0.7.0",
  "ringo-core",
