@@ -55,6 +55,16 @@ synchrotron déjà intégrés, affiner une maille** et, plus tard, en déduire l
   du corpus (`tests/data/`). Comparaisons flottantes avec `approx` et une tolérance justifiée.
 - Fichiers de test lus via `env!("CARGO_MANIFEST_DIR")` + chemin relatif vers `tests/data/`.
 
+## Branches et pull requests
+- Une branche par fonction (ex. `le-bail` pour la 1.1), jamais de développement de fonction
+  directement sur `main`. Les petites retouches demandées en passant peuvent aller sur la branche
+  en cours.
+- Fin de fonction : ouvrir une **pull request** vers `main` (`gh pr create`) avec un résumé de la
+  fonction et des tests ; lancer la CI dessus (Windows compris si fichiers, chemins ou fenêtres
+  sont touchés) ; attendre la validation de l'utilisateur avant de fusionner.
+- Après la fusion : supprimer la branche (locale et distante), puis tag de version si
+  l'utilisateur le demande.
+
 ## Commandes
 Si `cargo` est introuvable : `. "$HOME/.cargo/env"`.
 
